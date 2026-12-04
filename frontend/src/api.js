@@ -28,6 +28,18 @@ export async function transcribeSpeech(pcm) {
   return typeof got?.text === "string" ? got.text : "";
 }
 
+// 一段要念的文字换一段 mp3（只给登录用户，见后端 /api/tts）。回来的是 ArrayBuffer，交给 Web Audio 解码
+export async function synthesizeSpeech(text, signal) {
+  const resp = await authFetch("/api/tts", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text }),
+    signal,
+  });
+  if (!resp.ok) throw await httpError(resp);
+  return resp.arrayBuffer();
+}
+
 // 后端安静 15 秒就发一行保活；这么久什么都没收到，说明连接已经死了（代理没把后端断开传过来、电脑休眠唤醒等），主动断开
 const IDLE_MS = 45000;
 

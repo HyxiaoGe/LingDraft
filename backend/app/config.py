@@ -52,6 +52,9 @@ ARK_MODEL_LITE = os.environ.get("ARK_MODEL_LITE", "doubao-seed-2-1-lite-260915")
 # 不配就没有麦克风。资源默认按时长计费，不要换成按并发的
 DOUBAO_SPEECH_API_KEY = os.environ.get("DOUBAO_SPEECH_API_KEY")
 DOUBAO_SPEECH_RESOURCE_ID = (os.environ.get("DOUBAO_SPEECH_RESOURCE_ID") or "").strip() or "volc.seedasr.sauc.duration"
+# 语音朗读（豆包语音合成 2.0，见 app/tts.py）。用上面同一把 key；音色换 DOUBAO_TTS_SPEAKER
+DOUBAO_TTS_RESOURCE_ID = (os.environ.get("DOUBAO_TTS_RESOURCE_ID") or "").strip() or "seed-tts-2.0"
+DOUBAO_TTS_SPEAKER = (os.environ.get("DOUBAO_TTS_SPEAKER") or "").strip() or "zh_female_vv_uranus_bigtts"
 
 DEEPSEEK_BASE_URL = os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
 DEEPSEEK_API_KEY = os.environ.get("DEEPSEEK_API_KEY")
