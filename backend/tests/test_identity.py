@@ -132,9 +132,10 @@ def test_guest_issue_cap_is_429():
 def test_auth_config_tells_the_page_whether_login_is_on(monkeypatch):
     c = _client()
     monkeypatch.setattr(config, "AUTH_CLIENT_ID", "app_x")
-    assert c.get("/api/auth/config").json() == {"login": True, "auth_url": config.AUTH_URL, "client_id": "app_x"}
+    speech = bool((config.DOUBAO_SPEECH_API_KEY or "").strip())
+    assert c.get("/api/auth/config").json() == {"login": True, "auth_url": config.AUTH_URL, "client_id": "app_x", "speech": speech}
     api_main.set_authenticator(ah.make_authenticator(login=False))
-    assert c.get("/api/auth/config").json() == {"login": False, "auth_url": None, "client_id": None}
+    assert c.get("/api/auth/config").json() == {"login": False, "auth_url": None, "client_id": None, "speech": speech}
 
 
 def test_threads_belong_to_whoever_started_them():

@@ -1,16 +1,18 @@
 // 输入框那一块（样式在 composer.module.css 和元素上的 Tailwind 类）：
-// 输入框本身（写字、加图和文件、发送 / 停止、这一轮答完再发），右下角的深度思考和选模型，贴在上沿的“还没发出去的话”，
+// 输入框本身（写字、加图和文件、语音、发送 / 停止、这一轮答完再发），右下角的深度思考和选模型，贴在上沿的“还没发出去的话”，
 // 上面的额度提醒和“回到底部”，还有拖图、拖文件进来时盖在对话区上的那层。
 import { Sparkles } from "lucide-react";
 import { memo, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { getFile, removeFile, uploadFile } from "./api.js";
+import { getFile, removeFile, transcribeSpeech, uploadFile } from "./api.js";
+import { snapshot, subscribeAuth } from "./auth.js";
 import { getDraft, setDraft } from "./drafts.js";
 import { FileCard, fileFacts } from "./files.jsx";
-import { IconArrowDown, IconArrowUp, IconBulb, IconCheck, IconChevron, IconClip, IconClose, IconInsert, IconLock, IconStop, IconUndo, IconWarn, Spinner } from "./icons.jsx";
+import { IconArrowDown, IconArrowUp, IconBulb, IconCheck, IconChevron, IconClip, IconClose, IconInsert, IconLock, IconMic, IconStop, IconUndo, IconWarn, Spinner } from "./icons.jsx";
 import { Viewer } from "./images.jsx";
 import { useLayer } from "./layers.js";
 import { NavContext, byKeyboard, focusInput, touch, typeNext } from "./nav.jsx";
 import { QUEUED, creditsLeft, creditsLine, loginLine } from "./research.js";
+import { heard, pcmBytes, placeText, speechErrorText, startRecording } from "./speech.js";
 import { ImageError, MAX_FILES, MAX_IMAGES, fileErrorText, fileShortError, isImage, prepareImage, tooBig } from "./upload.js";
 import styles from "./composer.module.css";
 import menu from "./menu.module.css";
@@ -278,6 +280,9 @@ export const Composer = memo(function Composer({ thread, carry, mode, queueing, 
   const [text, setText] = useState(() => getDraft(thread));
   const [images, setImages] = useState(() => attachments.get(thread) || []); // 见 attachments
   const [attachError, setAttachError] = useState(null); // 选图、选文件时说的一句（超过张数、图读不出来）
+  const [hearingState, setHearingState] = useState("idle"); // idle | listening | transcribing
+  const [voiceError, setVoiceError] = useState(null); // 这次没听成，说的那一句；已经写着的字不动
+  const speechOn = useSyncExternalStore(subscribeAuth, () => !!snapshot().speech, () => false);
   const docs = useSyncExternalStore(watchFiles, () => filesOf(thread)); // 见 picked
   const ref = useRef(null);
   const fileRef = useRef(null);
@@ -307,6 +312,11 @@ export const Composer = memo(function Composer({ thread, carry, mode, queueing, 
   // 按 Esc 时调的：回答进行中才有。问着的时候 Esc 不停，只留停止按钮（2026-11-11 Sean 定：这时没有东西在跑，误按一下这一轮就没了）
   const stopNow = useRef(null);
   stopNow.current = canStop && !stopping ? onStop : null;
+  const hearing = useRef(null); // 正在听的那一次：{ stop, cancel }
+  const voiceGen = useRef(0); // 取消、换对话、发出去之后，回来的文字就不要了
+  const phase = useRef("idle");
+  const dropVoiceRef = useRef(() => {});
+  const setPhase = (p) => { phase.current = p; setHearingState(p); };
   useAutoHeight(ref, text);
   useLayoutEffect(() => {
     const r = selectNext.current;
@@ -330,6 +340,8 @@ export const Composer = memo(function Composer({ thread, carry, mode, queueing, 
       removeEventListener("pagehide", save);
       save();
       keepImages(shown.current, imagesRef.current);
+      voiceGen.current += 1;
+      hearing.current?.cancel();
     };
   }, []);
 
@@ -353,7 +365,7 @@ export const Composer = memo(function Composer({ thread, carry, mode, queueing, 
     }
     const keyed = byKeyboard() && thread !== "new";
     clearTimeout(saveTimer.current);
-    if (was === "new" && carry) { // 同一个对话：等回答时写的字、选的图和文件留着，光标也不动；草稿挪到这个对话名下
+    if (was === "new" && carry) { // 同一个对话：等回答时写的字、选的图和文件留着，光标也不动；草稿挪到这个对话名下。正在听的也接着听
       setDraft("new", "");
       setDraft(thread, textRef.current);
       if (filesOf("new").length) {
@@ -362,6 +374,7 @@ export const Composer = memo(function Composer({ thread, carry, mode, queueing, 
       }
       return;
     }
+    dropVoiceRef.current();
     setDraft(was, textRef.current);
     keepImages(was, imagesRef.current);
     setText(getDraft(thread));
@@ -435,8 +448,16 @@ export const Composer = memo(function Composer({ thread, carry, mode, queueing, 
     // 光标在输入框里、或者没在哪儿（点了正文）时才停；在改名、菜单、角标这些地方，Esc 归它们自己。
     // 在捕获阶段看：等它们处理完，改名框已经撤掉，光标就不在那儿了
     const esc = (e) => {
+      if (e.key !== "Escape" || e.isComposing) return;
+      if (e.target?.closest?.("[data-esc]")) return;
+      // 正在听、正在转文字：Esc 取消，输入框里的字不动。开着别的层时 Esc 归那一层（见 layers.js，它更早）
+      if (phase.current === "listening" || phase.current === "transcribing") {
+        e.preventDefault();
+        dropVoiceRef.current();
+        return;
+      }
       const at = document.activeElement;
-      if (e.key !== "Escape" || e.isComposing || !stopNow.current) return;
+      if (!stopNow.current) return;
       if (at && at !== document.body && at !== ref.current) return;
       stopNow.current();
     };
@@ -522,6 +543,67 @@ export const Composer = memo(function Composer({ thread, carry, mode, queueing, 
     attach(files);
   };
 
+  // 点麦克风：开始听；再点、或满 60 秒：停下来转成文字，接在已经写着的后面。Esc、换对话、发出去都取消，不改已有的字
+  dropVoiceRef.current = () => {
+    voiceGen.current += 1;
+    const s = hearing.current;
+    hearing.current = null;
+    s?.cancel();
+    setPhase("idle");
+    setVoiceError(null);
+  };
+  const stopVoice = () => {
+    const s = hearing.current;
+    if (!s) return;
+    hearing.current = null;
+    s.stop();
+  };
+  const beginVoice = async () => {
+    if (phase.current !== "idle") return;
+    const gen = ++voiceGen.current;
+    const mine = () => voiceGen.current === gen;
+    setVoiceError(null);
+    setPhase("listening");
+    const session = startRecording();
+    hearing.current = session;
+    let chunks;
+    try {
+      chunks = await session.done;
+    } catch (e) {
+      if (!mine()) return;
+      hearing.current = null;
+      setPhase("idle");
+      if (e?.name !== "AbortError") setVoiceError(speechErrorText(e));
+      return;
+    }
+    if (!mine()) return;
+    hearing.current = null;
+    if (!heard(chunks)) {
+      setPhase("idle");
+      setVoiceError("没听清，再说一次");
+      return;
+    }
+    setPhase("transcribing");
+    try {
+      const said = await transcribeSpeech(pcmBytes(chunks));
+      if (!mine()) return;
+      const next = placeText(textRef.current, said);
+      if (next === textRef.current) {
+        setPhase("idle");
+        setVoiceError("没听清，再说一次");
+        return;
+      }
+      selectNext.current = [next.length, next.length];
+      setText(next);
+      setPhase("idle");
+      focus(true); // 触屏上不自己弹出键盘
+    } catch (e) {
+      if (!mine()) return;
+      setPhase("idle");
+      setVoiceError(speechErrorText(e));
+    }
+  };
+
   const send = () => {
     const t = text.trim();
     if (!t) return;
@@ -535,14 +617,19 @@ export const Composer = memo(function Composer({ thread, carry, mode, queueing, 
       setFiles(shown.current, []); // 发出去了：后端绑到这段对话，不删
     } else if (canQueue) onSend(t, [], []);
     else return;
+    dropVoiceRef.current(); // 还在听的这一段不补进来
     setText("");
     setAttachError(null);
     clearTimeout(saveTimer.current);
     setDraft(shown.current, "");
   };
-  // 输入框下面那一句：选图、选文件时说的 > 回答问题时太长、带着图和文件 > 读不了的文件（去掉才能发）> 文件太多 > 回答时打了字发不出去的原因 > 文件还没解析好
+  // 输入框下面那一句：正在听 / 正在转文字 > 选图、选文件时说的 > 这次语音没听成 > 回答问题时太长、带着图和文件 > 读不了的文件（去掉才能发）> 文件太多 > 回答时打了字发不出去的原因 > 文件还没解析好
   const both = images.length && docs.length;
-  const note = attachError ? { text: attachError, warn: true }
+  const voiceNote = hearingState === "listening" ? { text: "正在听…", live: true }
+    : hearingState === "transcribing" ? { text: "正在转成文字…", live: true } : null;
+  const note = voiceNote ? voiceNote
+    : attachError ? { text: attachError, warn: true }
+    : voiceError ? { text: voiceError, warn: true }
     : tooLong ? { text: `回答最多 ${MAX_ANSWER.toLocaleString("en-US")} 个字，删短一些再发`, warn: true }
     : asking && hasText && (images.length || docs.length) ? { text: `回答只发文字，${both ? "图和文件" : docs.length ? "文件" : "图"}留到下一句` }
     : docFailed ? { text: `「${docFailed.name}」${fileErrorText(docFailed.reason, docFailed.detail)}，去掉它才能发`, warn: true }
@@ -574,7 +661,7 @@ export const Composer = memo(function Composer({ thread, carry, mode, queueing, 
               onTakeBack();
             }
           }} />
-        {note && <div className={styles.note + (note.warn ? " " + styles.warn : "")} role={note.warn ? "alert" : undefined}>{note.warn && <IconWarn size={13} />}<span>{note.text}</span></div>}
+        {note && <div className={styles.note + (note.warn ? " " + styles.warn : "")} role={note.warn ? "alert" : note.live ? "status" : undefined}>{note.warn && <IconWarn size={13} />}<span>{note.text}</span></div>}
         <div className="mt-2 flex items-center gap-1 phone:gap-2" data-blank>
           {/* 不限类型：图在这边分开，别的文件后端认，认不出的说一声（手机上点开能选照片、拍照或文件） */}
           <button className={styles.attach} aria-label="添加图片或文件" title={full ? `一句话最多带 ${MAX_IMAGES} 张图、${MAX_FILES} 个文件` : "添加图片或文件"}
@@ -582,6 +669,17 @@ export const Composer = memo(function Composer({ thread, carry, mode, queueing, 
             onClick={() => fileRef.current?.click()}><IconClip size={16} /></button>
           <input ref={fileRef} type="file" multiple hidden tabIndex={-1}
             onChange={(e) => { attach([...(e.target.files || [])]); e.target.value = ""; }} />
+          {speechOn && (
+            <button className={styles.mic + (hearingState === "listening" ? " " + styles.on : "")}
+              aria-label={hearingState === "listening" ? "停止听" : hearingState === "transcribing" ? "正在转成文字" : "语音输入"}
+              title={hearingState === "listening" ? "停止听" : "语音输入"}
+              disabled={mode === "opening" || hearingState === "transcribing"}
+              onClick={() => {
+                if (phase.current === "listening") { stopVoice(); return; }
+                if (phase.current === "transcribing") return;
+                beginVoice();
+              }}>{hearingState === "transcribing" ? <Spinner size={16} /> : <IconMic size={16} />}</button>
+          )}
           {count > COUNT_FROM && <span className="flex-none text-[12px] whitespace-nowrap text-muted tabular-nums">{count.toLocaleString("en-US")} 字</span>}
           <div className="ml-auto flex min-w-0 items-center" data-blank>{tools}</div>
           {canStop && hasText && (

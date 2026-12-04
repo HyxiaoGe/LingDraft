@@ -29,6 +29,7 @@ config.DREAM_ENABLED = False  # 不开整理记忆的定时任务（它会建真
 config.SCHEDULED_ENABLED = False  # 不开用户的定时任务到点发起的循环：测试自己调 fire_due
 config.FILE_PARSE_ISOLATED = False  # 用户发的文件在测试进程里解析（起子进程每次一秒多）；子进程的那条路单独测（tests/test_files.py）
 config.AUTH_CLIENT_ID = ""  # 本机 .env 里配的登录测试不用：认人的在 _auth 里换成假 auth 的
+config.DOUBAO_SPEECH_API_KEY = None  # 本机 .env 里的语音 key 测试不用，要的测试自己设
 # 本机 .env 里配了的新几家的 key 测试不用（和 CI 一样只有 DeepSeek、豆包的设置），要哪家的测试自己设
 for _spec in COMPAT.values():
     if _spec.key_name != "ARK_API_KEY":

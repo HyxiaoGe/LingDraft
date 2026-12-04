@@ -16,6 +16,18 @@ async function httpError(resp) {
   return err;
 }
 
+// 说完的一段话：16 kHz 16-bit 单声道 PCM，回来的是文字。失败看 detail.code，不把后端的原话给页面
+export async function transcribeSpeech(pcm) {
+  const resp = await authFetch("/api/speech", {
+    method: "POST",
+    headers: { "Content-Type": "application/octet-stream" },
+    body: pcm,
+  });
+  if (!resp.ok) throw await httpError(resp);
+  const got = await resp.json();
+  return typeof got?.text === "string" ? got.text : "";
+}
+
 // 后端安静 15 秒就发一行保活；这么久什么都没收到，说明连接已经死了（代理没把后端断开传过来、电脑休眠唤醒等），主动断开
 const IDLE_MS = 45000;
 

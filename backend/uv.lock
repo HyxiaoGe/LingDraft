@@ -1296,6 +1296,7 @@ dependencies = [
     { name = "redis" },
     { name = "seanfield-auth-client", extra = ["fastapi"] },
     { name = "uvicorn", extra = ["standard"] },
+    { name = "websockets" },
 ]
 
 [package.dev-dependencies]
@@ -1333,6 +1334,7 @@ requires-dist = [
     { name = "redis", specifier = ">=8.1.0" },
     { name = "seanfield-auth-client", extras = ["fastapi"], specifier = "==0.3.1" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.54.0" },
+    { name = "websockets", specifier = ">=13" },
 ]
 
 [package.metadata.requires-dev]
