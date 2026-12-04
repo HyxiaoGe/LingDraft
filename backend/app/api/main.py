@@ -37,6 +37,7 @@ from app.graph.research.memory import DreamSchedule
 from app.identity import ADMIN, Authenticator, AuthUnavailable, BadToken, Identity, make_authenticator
 from app.knowledge.service import LibraryRejected, library_view
 from app.quota import Exhausted, Limits
+from app.speech import SpeechError, read_pcm, transcribe
 from app.graph.research import history
 from app.graph.research.state import AttachedImage
 from app.tools.gateway import MAX_UPLOAD_BYTES, GatewayError, ImageRejected
@@ -582,9 +583,22 @@ def knowledge_file_original(file_id: str, who: Who):
 
 @app.get("/api/auth/config")
 def auth_config():
-    """页面配登录 SDK 用：auth 服务地址和灵稿的 client_id；login 为 false 是没开登录（没配 AUTH_CLIENT_ID），页面不显示登录入口。"""
+    """页面配登录 SDK 用：auth 服务地址和灵稿的 client_id；login 为 false 是没开登录（没配 AUTH_CLIENT_ID），页面不显示登录入口。
+    speech 为 true 才显示语音输入的麦克风（配了 DOUBAO_SPEECH_API_KEY）。"""
     on = authenticator().login_enabled
-    return {"login": on, "auth_url": config.AUTH_URL if on else None, "client_id": config.AUTH_CLIENT_ID if on else None}
+    return {"login": on, "auth_url": config.AUTH_URL if on else None, "client_id": config.AUTH_CLIENT_ID if on else None,
+            "speech": bool((config.DOUBAO_SPEECH_API_KEY or "").strip())}
+
+
+@app.post("/api/speech")
+async def speech_to_text(who: Who, request: Request):
+    """把说完的一段话转成文字：请求体是 16 kHz、16-bit、单声道 PCM。游客也能用。音频不入库，只回文字。"""
+    del who  # 参数只为了验登录
+    try:
+        text = await transcribe(await read_pcm(request))
+    except SpeechError as e:
+        raise HTTPException(e.status, {"code": e.code}) from None
+    return {"text": text}
 
 
 GUESTS_PER_IP = "guests_per_ip"  # 领游客身份 429 的 detail.code

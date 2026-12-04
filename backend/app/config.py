@@ -48,6 +48,11 @@ ARK_API_KEY = os.environ.get("ARK_API_KEY")
 ARK_MODEL = os.environ.get("ARK_MODEL", "doubao-seed-2-1-pro-260915")
 ARK_MODEL_LITE = os.environ.get("ARK_MODEL_LITE", "doubao-seed-2-1-lite-260915")
 
+# 语音输入（豆包流式语音识别 2.0，见 app/speech.py）。豆包语音控制台的 key，和方舟的 ARK_API_KEY 不是同一把。
+# 不配就没有麦克风。资源默认按时长计费，不要换成按并发的
+DOUBAO_SPEECH_API_KEY = os.environ.get("DOUBAO_SPEECH_API_KEY")
+DOUBAO_SPEECH_RESOURCE_ID = (os.environ.get("DOUBAO_SPEECH_RESOURCE_ID") or "").strip() or "volc.seedasr.sauc.duration"
+
 DEEPSEEK_BASE_URL = os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
 DEEPSEEK_API_KEY = os.environ.get("DEEPSEEK_API_KEY")
 

@@ -36,4 +36,9 @@ export default [
     files: ["vite.config.js", "eslint.config.js"],
     languageOptions: { globals: { ...globals.node } },
   },
+  {
+    // 跑在 AudioWorklet 里，这几个名字是工作线程自带的
+    files: ["src/pcm-worklet.js"],
+    languageOptions: { globals: { AudioWorkletProcessor: "readonly", registerProcessor: "readonly", sampleRate: "readonly" } },
+  },
 ];

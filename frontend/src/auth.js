@@ -13,7 +13,7 @@ export const CALLBACK_PATH = "/auth/callback";
 const GUEST_KEY = "lingdraft.guest";
 const STORAGE_KEYS = { accessToken: "lingdraft.access", refreshToken: "lingdraft.refresh", expiresAt: "lingdraft.expires", user: "lingdraft.user" };
 
-let cfg = null; // {login, auth_url, client_id}
+let cfg = null; // {login, auth_url, client_id, speech}
 let me = null; // 登录用户 {sub, tier, email, name, avatar}；游客是 null
 let done = false; // init() 做完了
 let configLoading = null; // loadConfig() 的 promise
@@ -23,7 +23,7 @@ const listeners = new Set();
 
 // ---- 页面用 ----
 
-// 当前身份的快照：ready 是初始化做完了（这之前不显示登录入口）；login 是有没有登录功能；me 见上
+// 当前身份的快照：ready 是初始化做完了（这之前不显示登录入口）；login 是有没有登录功能；speech 是有没有语音输入；me 见上
 // crowded 是领游客身份被拒了（同一网络一天领得太多）：页面弹登录框说清为什么、登录后会怎样。
 // 是后端 429 的 detail（{per_ip, per_ask, login}，见后端 api.main 的 auth_guest），老后端只给一句话时是 {}；没被拒是 false
 // 本机记着的是谁，不等网络（欢迎语用：一打开就是带名字的那句，不先空着等认人）。有本地会话是登录名字（没填是空字符串），
@@ -37,7 +37,7 @@ export function localWho() {
   }
 }
 
-export const snapshot = () => ({ ready: done, login: !!cfg?.login, me, crowded: !me && crowded });
+export const snapshot = () => ({ ready: done, login: !!cfg?.login, speech: !!cfg?.speech, me, crowded: !me && crowded });
 let crowded = false;
 export function subscribeAuth(fn) {
   listeners.add(fn);
