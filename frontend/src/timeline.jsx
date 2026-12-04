@@ -9,7 +9,7 @@
 // 模型选了“当前位置”时停下来要的是位置（st.ask.kind 是 location）：出位置卡（LocateCard），浏览器里已经允许过定位的不出卡、直接取。
 // 存下来的对话为准，正在跑的这一轮叠上实时片段。
 import { BriefcaseBusiness, MapPin, MessageCircleQuestionMark, MessageSquare, Puzzle } from "lucide-react";
-import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { listInspirations } from "./api.js";
 import shell from "./card.module.css";
 import { FileCards, fileVersions, turnCards } from "./artifact.jsx";
@@ -18,7 +18,7 @@ import { Composer, CreditsNote, Dock, DropHint, JumpButton, ModelIcon, ModelTool
 import { failureText } from "./errors.js";
 import { SentFiles, fileIndex, partUnit } from "./files.jsx";
 import { FilesButton, workspaceFiles } from "./workspace-files.jsx";
-import { IconBook, IconCheck, IconChevron, IconClip, IconClock, IconCloudSun, IconCopy, IconDownload, IconEdit, IconEye, IconFolder, IconFork, IconImage, IconLoop, IconMore, IconPage, IconPin, IconPlane, IconPrint, IconRetry, IconRoute, IconSearch, IconTicket, IconTrain, IconTrash, IconWarn, IconWrite, Spinner } from "./icons.jsx";
+import { IconBook, IconCheck, IconChevron, IconClip, IconClock, IconCloudSun, IconCopy, IconDownload, IconEdit, IconEye, IconFolder, IconFork, IconImage, IconLoop, IconMore, IconPage, IconPin, IconPlane, IconPrint, IconRetry, IconRoute, IconSearch, IconSpeaker, IconStop, IconTicket, IconTrain, IconTrash, IconWarn, IconWrite, Spinner } from "./icons.jsx";
 import { ChartCards, ImageCards, Viewer, drawn, imageUrl, imagesOf } from "./images.jsx";
 import { MODES, MapCard, mapsOf } from "./maps.jsx";
 import { ItineraryCard, TravelCard, itinerariesOf, travelOf } from "./travel.jsx";
@@ -28,6 +28,9 @@ import { ActionMenu } from "./menu.jsx";
 import { HeadBar, NavContext, touch, typeHere, typeNext } from "./nav.jsx";
 import proc from "./process.module.css";
 import { ACTIVE, ASKING, LOCATION, answerText, citeNumbers, copyText, creditsText, cutPartialCite, domain, elapsed, mergeItems, modelName, splitTurn, stamp, tidyTyping, typingUnit } from "./research.js";
+import { readState, stopReading, subscribeRead, toggleRead } from "./read-aloud.js";
+import { answerMarkdown } from "./speakable.js";
+import { snapshot, subscribeAuth } from "./auth.js";
 import { AnswerSources, Fold, Mark, useFoldOpen } from "./sources.jsx";
 import { useEvent, useKept, useLatest } from "./stable.js";
 import task from "./task.module.css";
@@ -657,6 +660,7 @@ const Turn = memo(function Turn({ t, k, st, live, running, suggesting, stopping,
             <Stamp iso={rec?.ended_at} now={now} />
             {rec?.credits != null && <span className={styles.model}>本轮 {creditsText(rec.credits)}</span>}
             {replied && <CopyButton text={() => answerText(items, st?.sources)} />}
+            {replied && <ReadButton k={k} markdown={() => answerMarkdown(items)} />}
             {last && (idle || ask) && <button className="ws-btn ghost sm" onClick={act.regenerate}><IconLoop size={13} />重新回答</button>}
           </div>
         )}
@@ -822,6 +826,23 @@ function CopyButton({ text }) {
     <button className="ws-btn ghost sm" onClick={copy} aria-live="polite">
       {done === "ok" ? <IconCheck size={13} /> : <IconCopy size={13} />}
       {done === "ok" ? "已复制" : done === "fail" ? "没复制成" : "复制"}
+    </button>
+  );
+}
+
+// 朗读：登录用户、配了语音 key 才有。念着的时候是“停止”；离开这段对话（这一轮不在页面上了）就停下。
+// 代码块、表格、公式这些不念（见 speakable.js）。markdown 是函数，点的时候才算
+function ReadButton({ k, markdown }) {
+  const on = useSyncExternalStore(subscribeAuth, () => { const s = snapshot(); return s.tts && !!s.me; }, () => false);
+  const state = useSyncExternalStore(subscribeRead, () => readState(k), () => "idle");
+  useEffect(() => () => stopReading(k), [k]);
+  if (!on) return null;
+  const busy = state === "loading" || state === "playing";
+  const label = { loading: "准备中", playing: "停止", error: "没读成", empty: "没有能读的" }[state] || "朗读";
+  return (
+    <button className="ws-btn ghost sm" onClick={() => toggleRead(k, markdown())} aria-live="polite" aria-pressed={busy}>
+      {state === "loading" ? <Spinner size={13} /> : state === "playing" ? <IconStop size={13} /> : <IconSpeaker size={13} />}
+      {label}
     </button>
   );
 }

@@ -38,6 +38,8 @@ from app.identity import ADMIN, Authenticator, AuthUnavailable, BadToken, Identi
 from app.knowledge.service import LibraryRejected, library_view
 from app.quota import Exhausted, Limits
 from app.speech import SpeechError, read_pcm, transcribe
+from app.tts import TtsError, synthesize
+from app.tts import enabled as tts_enabled
 from app.graph.research import history
 from app.graph.research.state import AttachedImage
 from app.tools.gateway import MAX_UPLOAD_BYTES, GatewayError, ImageRejected
@@ -584,10 +586,26 @@ def knowledge_file_original(file_id: str, who: Who):
 @app.get("/api/auth/config")
 def auth_config():
     """页面配登录 SDK 用：auth 服务地址和灵稿的 client_id；login 为 false 是没开登录（没配 AUTH_CLIENT_ID），页面不显示登录入口。
-    speech 为 true 才显示语音输入的麦克风（配了 DOUBAO_SPEECH_API_KEY）。"""
+    speech 为 true 才显示语音输入的麦克风（配了 DOUBAO_SPEECH_API_KEY）；tts 为 true 登录用户的回答下面才有“朗读”（同一把 key）。"""
     on = authenticator().login_enabled
     return {"login": on, "auth_url": config.AUTH_URL if on else None, "client_id": config.AUTH_CLIENT_ID if on else None,
-            "speech": bool((config.DOUBAO_SPEECH_API_KEY or "").strip())}
+            "speech": bool((config.DOUBAO_SPEECH_API_KEY or "").strip()), "tts": tts_enabled()}
+
+
+class TtsBody(BaseModel):
+    text: str
+
+
+@app.post("/api/tts")
+async def text_to_speech(who: Who, body: TtsBody):
+    """把一段要念的文字念成 mp3（页面已经跳过了代码块、表格这些，按句子切好）。只给登录用户：游客 403。音频不存。"""
+    try:
+        if who.guest:
+            raise TtsError("tts_login")
+        audio = await synthesize(body.text)
+    except TtsError as e:
+        raise HTTPException(e.status, {"code": e.code}) from None
+    return Response(audio, media_type="audio/mpeg", headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/speech")
