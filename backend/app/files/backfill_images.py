@@ -52,7 +52,6 @@ async def main(write: bool) -> None:
     pool = await postgres_pool(config.DATABASE_URL)
     try:
         saver, runs, store = AsyncPostgresSaver(pool, serde=make_serde()), PostgresRunStore(pool), PostgresFileStore(pool)
-        await store.setup()
         files = FileService(store, config.FILES_DIR)
         threads = await thread_ids(saver)
         missing = total = touched = 0

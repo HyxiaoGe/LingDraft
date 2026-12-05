@@ -62,7 +62,6 @@ def _iso(t: Any) -> str:
 
 
 class FileStore(Protocol):
-    async def setup(self) -> None: ...
     async def add(self, row: FileRow, parts: list[Part] | None = None) -> None: ...  # 模型写的直接带着文字（READY）
     async def get(self, file_id: str) -> FileRow | None: ...
     async def finish(self, file_id: str, status: str, meta: dict, error: str, parts: list[Part]) -> None: ...  # 解析完：状态、文字一起写
@@ -84,9 +83,6 @@ class MemoryFileStore:
         self._rows: dict[str, FileRow] = {}
         self._at: dict[str, datetime] = {}
         self._parts: dict[str, list[Part]] = {}
-
-    async def setup(self) -> None:
-        pass
 
     async def add(self, row: FileRow, parts: list[Part] | None = None) -> None:
         at = _now()
@@ -145,22 +141,6 @@ class MemoryFileStore:
                    and not (r.workspace_id or "").startswith(KB_PREFIX))
 
 
-_DDL = (
-    """CREATE TABLE IF NOT EXISTS files (
-        id text PRIMARY KEY, seq bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
-        owner text NOT NULL, workspace_id text, origin text NOT NULL, kind text NOT NULL,
-        name text NOT NULL, type text NOT NULL, size bigint NOT NULL, storage text NOT NULL,
-        status text NOT NULL, error text NOT NULL DEFAULT '', meta jsonb NOT NULL DEFAULT '{}',
-        version integer NOT NULL DEFAULT 1, prev_id text, created_at timestamptz NOT NULL)""",
-    "CREATE INDEX IF NOT EXISTS files_workspace_idx ON files (workspace_id)",
-    "CREATE INDEX IF NOT EXISTS files_owner_idx ON files (owner, created_at)",
-    "CREATE INDEX IF NOT EXISTS files_status_idx ON files (status)",
-    """CREATE TABLE IF NOT EXISTS file_parts (
-        file_id text NOT NULL, n integer NOT NULL, title text NOT NULL, text text NOT NULL, PRIMARY KEY (file_id, n))""",
-    # 2026-11-08 模型写的文件（Artifact）加的两列；表是 PR #102 建的，已经有了的照这里补上
-    "ALTER TABLE files ADD COLUMN IF NOT EXISTS series_id text",
-    "ALTER TABLE files ADD COLUMN IF NOT EXISTS turn_id text",
-)
 _COLS = ("id", "owner", "workspace_id", "origin", "kind", "name", "type", "size", "storage", "status", "error", "meta", "version", "prev_id",
          "series_id", "turn_id", "created_at")
 
@@ -168,11 +148,6 @@ _COLS = ("id", "owner", "workspace_id", "origin", "kind", "name", "type", "size"
 class PostgresFileStore:
     def __init__(self, pool: AsyncConnectionPool) -> None:
         self.pool = pool  # 连接参数见 graph.postgres_pool：自动提交、行是字典
-
-    async def setup(self) -> None:
-        async with self.pool.connection() as conn:
-            for sql in _DDL:
-                await conn.execute(sql)
 
     async def _rows(self, sql: str, params: tuple = ()) -> list[FileRow]:
         async with self.pool.connection() as conn:

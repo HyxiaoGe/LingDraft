@@ -50,7 +50,6 @@ def new_id() -> str:
 
 
 class TaskStore(Protocol):
-    async def setup(self) -> None: ...
     async def add(self, task: Task) -> None: ...
     async def get(self, task_id: str) -> Task | None: ...
     async def of_owner(self, owner: str) -> list[Task]: ...  # 先建的在前
@@ -64,9 +63,6 @@ class TaskStore(Protocol):
 class MemoryTaskStore:
     def __init__(self) -> None:
         self.rows: dict[str, Task] = {}
-
-    async def setup(self) -> None:
-        pass
 
     async def add(self, task: Task) -> None:
         self.rows[task.id] = task
@@ -99,27 +95,12 @@ class MemoryTaskStore:
                 self.rows[t.id] = replace(t, thread_id=None)
 
 
-_DDL = (
-    """CREATE TABLE IF NOT EXISTS scheduled_tasks (
-        id text PRIMARY KEY, owner text NOT NULL, tier text NOT NULL, title text NOT NULL, prompt text NOT NULL,
-        created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,
-        cron text, once_at timestamptz, status text NOT NULL, paused_by text NOT NULL DEFAULT '',
-        thread_id text, work boolean NOT NULL DEFAULT false, option text,
-        next_at timestamptz, last_at timestamptz, last_status text NOT NULL DEFAULT '', failures integer NOT NULL DEFAULT 0)""",
-    "CREATE INDEX IF NOT EXISTS scheduled_tasks_owner_idx ON scheduled_tasks (owner, created_at)",
-    "CREATE INDEX IF NOT EXISTS scheduled_tasks_due_idx ON scheduled_tasks (next_at) WHERE status = 'active'",
-)
 _SELECT = "SELECT " + ", ".join(COLUMNS) + " FROM scheduled_tasks"
 
 
 class PostgresTaskStore:
     def __init__(self, pool: AsyncConnectionPool) -> None:
         self.pool = pool
-
-    async def setup(self) -> None:
-        async with self.pool.connection() as conn:
-            for stmt in _DDL:
-                await conn.execute(stmt)
 
     async def _tasks(self, query: Any, params: tuple = ()) -> list[Task]:
         async with self.pool.connection() as conn:

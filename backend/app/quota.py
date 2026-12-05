@@ -113,7 +113,6 @@ class Exhausted(Exception):
 class Usage(Protocol):
     """账上的数：钱数都是元。"""
 
-    async def setup(self) -> None: ...
     async def spent(self, owner: str, since: datetime) -> float: ...  # 这个人从 since 起算给用户的花费（出错、丢了的轮不算）
     async def spent_by_guests(self, since: datetime) -> float: ...  # 所有游客的
     # 这段对话要删了：出错、丢了的轮在账上定成不算给用户。它们靠运行记录认，运行记录跟着对话删掉以后就认不出来了
@@ -132,9 +131,6 @@ class MemoryUsage:
 
     def put(self, row: dict) -> None:
         self.rows.append(row)
-
-    async def setup(self) -> None:
-        return None
 
     def _failed(self, turn_id: str | None) -> bool:
         if self._runs is None or turn_id is None:
@@ -175,8 +171,6 @@ UPDATE model_costs c SET billed = 0
 WHERE c.thread_id = %s AND c.turn_id IS NOT NULL
   AND (SELECT r.status FROM runs r WHERE r.turn_id = c.turn_id ORDER BY r.seq DESC LIMIT 1) = ANY(%s)
 """
-_DDL = ("CREATE TABLE IF NOT EXISTS quota_resets (owner text NOT NULL, at timestamptz NOT NULL, by text NOT NULL)",
-        "CREATE INDEX IF NOT EXISTS quota_resets_owner ON quota_resets (owner, at)")
 
 
 class PostgresUsage:
@@ -184,10 +178,6 @@ class PostgresUsage:
 
     def __init__(self, exec_: Callable[[str, tuple], Awaitable[list[dict]]]) -> None:
         self._exec = exec_
-
-    async def setup(self) -> None:
-        for sql in (*costs._DDL, *_DDL):  # model_costs 本来在第一次记账时才建：先建好，查的时候就不用管有没有
-            await self._exec(sql, ())
 
     async def _spent(self, where: str, params: tuple, since: datetime) -> float:
         rows = await self._exec(_SPENT.format(owner=where), (*params, since, list(PURPOSES), list(FAILED)))
@@ -227,7 +217,6 @@ class Quota:
         self.usage, self.limits, self.clock = usage, limits or Limits.from_config(), clock
         # 每个人最近一次来查额度时是哪一档（只在内存里）：对话里建定时任务时记到任务上，到点发起时没有令牌，按任务上记的查（见 app.scheduled）
         self.tiers: dict[str, str] = {}
-        aio.run(usage.setup())
 
     async def windows(self, who: Identity) -> list[Window]:
         """这个人现在的几个窗口；管理员也有日、周两个，只是 limit 是 None（不限，只看用了多少）。重置过的，窗口里只算重置之后的。"""

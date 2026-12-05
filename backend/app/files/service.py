@@ -146,7 +146,6 @@ class FileService:
 
     async def start(self) -> None:
         """在对话的事件循环里起后台的解析和清理；上次没解析完的（服务重启了）重新排上。"""
-        await self.store.setup()
         self._queue = asyncio.Queue()
         for row in await self.store.with_status(PARSING):
             self._queue.put_nowait(row.id)

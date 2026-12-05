@@ -17,7 +17,7 @@ from typing import NamedTuple, Protocol
 
 from psycopg_pool import AsyncConnectionPool
 
-DIMS = 1024
+DIMS = 1024  # 表里的 vector(1024) 由迁移建（见 app.migrations）：改维数要加迁移、重算已有的块
 
 
 class StoredChunk(NamedTuple):
@@ -46,7 +46,6 @@ class Found(NamedTuple):
 
 
 class ChunkStore(Protocol):
-    async def setup(self) -> None: ...
     async def replace(self, file_id: str, chunks: list[StoredChunk], model: str) -> None: ...  # 这个文件的块整个换掉
     async def delete(self, file_id: str) -> None: ...
     # file_ids：只在这些文件里找（只查还在的资料库、指定的那一个，见 service.search）；None 是这个人的全部
@@ -58,9 +57,6 @@ class ChunkStore(Protocol):
 class MemoryChunkStore:
     def __init__(self) -> None:
         self.rows: dict[str, list[StoredChunk]] = {}
-
-    async def setup(self) -> None:
-        pass
 
     async def replace(self, file_id: str, chunks: list[StoredChunk], model: str) -> None:
         self.rows[file_id] = list(chunks)
@@ -94,15 +90,6 @@ class MemoryChunkStore:
         return len(self._of(owner))
 
 
-_DDL = (
-    "CREATE EXTENSION IF NOT EXISTS vector",  # dev 的两个库 11-09 已经建好；灵稿连库的账号不是超级用户，扩展已有时这句不报错（本机库试过）
-    f"""CREATE TABLE IF NOT EXISTS kb_chunks (
-        file_id text NOT NULL REFERENCES files (id) ON DELETE CASCADE, owner text NOT NULL, part integer NOT NULL, idx integer NOT NULL,
-        name text NOT NULL, title text NOT NULL, content text NOT NULL, emb vector({DIMS}) NOT NULL, tsv tsvector NOT NULL, model text NOT NULL,
-        PRIMARY KEY (file_id, part, idx))""",
-    "CREATE INDEX IF NOT EXISTS kb_chunks_owner_idx ON kb_chunks (owner)",
-    "CREATE INDEX IF NOT EXISTS kb_chunks_tsv_idx ON kb_chunks USING gin (tsv)",
-)
 _COLS = "file_id, part, idx, name, title, content"
 
 
@@ -122,12 +109,7 @@ def _tsquery(terms: list[str]) -> str:
 
 class PostgresChunkStore:
     def __init__(self, pool: AsyncConnectionPool) -> None:
-        self.pool = pool  # 和文件表共用（见 ResearchRunner）：建表在文件表之后
-
-    async def setup(self) -> None:
-        async with self.pool.connection() as conn:
-            for sql in _DDL:
-                await conn.execute(sql)
+        self.pool = pool  # 和文件表共用一个连接池（见 ResearchRunner）
 
     async def replace(self, file_id: str, chunks: list[StoredChunk], model: str) -> None:
         # 向量转成文字在线程里做：大文件几百万个数，放在对话的事件循环里要卡住好几秒

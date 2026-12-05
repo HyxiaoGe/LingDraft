@@ -237,7 +237,7 @@ SSE 事件：
 - 查：向量（`qwen3.7-text-embedding-flash`，1024 维）和关键词（jieba 分好词交给 Postgres 的 tsvector，词之间是“或”）各取前 20 块，RRF（k=60）合并，`qwen3.7-text-rerank` 重排取前 8 块。查询最多 500 字。向量、重排没调成的少一路照样给结果。没配 `DASHSCOPE_API_KEY`、用假模型时，向量用本地按词算的 `HashEmbedder`，不重排。
 - 工具 `search_knowledge(query, library?)`：只给主 agent，只在这段对话第一轮时资料库里有文件才有（工具一直在列表里，没有的调模型时去掉）。说明里列着那时每个资料库的名字、说明和文件名（最多 50 个文件）。默认查全部，模型可以给 `library`（名字）只查一个；之后新传的、新建的资料库照样查得到。来源 id 按“文件的第几段”算，和网页来源一起编号。
 - 记账：建索引按实际 token 扣用户的额度（用途 `kb_index`，没建成的记 `kb_index_failed`）；查一次按 `[tools]` 扣，查询时调向量、重排的只记账（`kb_search`），不算给用户。
-- `kb:<账号>` 工作区里的老文件（每人一个库时传的），Postgres 建表时一次搬进一个叫“我的资料”的资料库。
+- `kb:<账号>` 工作区里的老文件（每人一个库时传的），迁移 `0001_baseline` 里搬进一个叫“我的资料”的资料库。
 
 接口（游客：`GET` 的 `available` 是 false，建资料库、传文件返回 403 `login_required`；别人的、没有的 404）：
 
@@ -331,14 +331,24 @@ uv run python -m app.cli --scenario research dream          # 马上整理一次
 
 ## 存储
 
-对话用的都存在 Postgres 里（`LINGDRAFT_DATABASE_URL`），共用一个连接池（成本账另用一个连接写，见下面的“成本”）。这个变量必须配：没配、连不上，服务启动时就报错退出。表都在启动时建（`CREATE TABLE IF NOT EXISTS`）：
+对话用的都存在 Postgres 里（`LINGDRAFT_DATABASE_URL`），共用一个连接池（成本账另用一个连接写，见下面的“成本”）。这个变量必须配：没配、连不上，服务启动时就报错退出。表结构见下面的“迁移”：
 
 - 检查点、长期记忆：LangGraph 的 `AsyncPostgresSaver`、`AsyncPostgresStore` 自己建的表。
-- `runs`、`pending_messages`、`thread_owners`（`app/api/run_store.py`）：运行记录、排着的话、每段对话归谁、置顶时间（`pinned_at`）、未读（`unread`、`notice`）、列表里那一行算好的几项（`summary`、`summary_rev`，见上面取对话列表那一条）。
-- `files`、`file_parts`（`app/files/store.py`）：用户发的文件、模型写的文件（一版一行）、图片的登记，一行一个；`workspace_id` 是对话 id 或 `kb:<资料库编号>`。`file_parts` 是抽出来的文字，按段。
-- `kb_libraries`、`kb_chunks`（`app/knowledge/`）：资料库的名字和说明；块的内容、1024 维向量（pgvector）、tsvector，跟着文件删。库里要有 pgvector 扩展：建表时跑 `CREATE EXTENSION IF NOT EXISTS vector`，扩展已经装好的，连库的账号不是超级用户也不报错。
+- `runs`、`pending_messages`、`thread_owners`（读写在 `app/api/run_store.py`）：运行记录、排着的话、每段对话归谁、置顶时间（`pinned_at`）、未读（`unread`、`notice`）、列表里那一行算好的几项（`summary`、`summary_rev`，见上面取对话列表那一条）。
+- `files`、`file_parts`（读写在 `app/files/store.py`）：用户发的文件、模型写的文件（一版一行）、图片的登记，一行一个；`workspace_id` 是对话 id 或 `kb:<资料库编号>`。`file_parts` 是抽出来的文字，按段。
+- `kb_libraries`、`kb_chunks`（`app/knowledge/`）：资料库的名字和说明；块的内容、1024 维向量（pgvector）、tsvector，跟着文件删。库里要有 pgvector 扩展：迁移里跑 `CREATE EXTENSION IF NOT EXISTS vector`，扩展已经装好的，连库的账号不是超级用户也不报错。
 - `scheduled_tasks`（`app/scheduled/store.py`）：定时任务，一行一个。
 - `model_costs`、`quota_resets`、`free_used_up`：成本账、管理员重置额度的时间、用完的免费额度（按模型和到期日）。
+- `schema_migrations`：跑过哪些迁移。
+
+### 迁移
+
+除了 LangGraph 自己的表（它有自己的 `checkpoint_migrations`、`store_migrations`），表结构都在 `app/migrations/versions/` 下，一个文件一个版本：`0001_baseline.sql`、`0002_…`，按号从小到大跑，跑过的记在 `schema_migrations`（版本、名字、内容的哈希、什么时候跑的）。
+
+- 什么时候跑：起服务时（`open_storage`），和成本账的连接第一次连上时（命令行、评测只记账也建得上表）。没跑过的在同一个事务里依次跑完再记下，中间哪个出错就都撤掉，服务起不来、日志里有原因；拿着 advisory 锁，几个进程同时起来也只有一个在跑。
+- 要改表：加一个新文件，号接着往下。不改已经跑过的文件，连注释也别改：跑过的记着哈希，对不上服务起不来（免得两个库按不同的内容建）。库里记着代码里没有的版本（库比代码新，比如换回了旧版本）也起不来。
+- 不做回退：回退代码时新加的列、表留着不碍事；要撤掉一个改动，加一个新迁移把它撤掉。一个文件里的语句在一个事务里跑，`CREATE INDEX CONCURRENTLY` 这种不能放进事务的现在不支持，要用时再加。
+- `0001_baseline` 是 2026-12-05 收拢时的基线：原来各存储启动时自己跑的建表语句原样搬过来，都带 `IF NOT EXISTS`。在已经建好的库上跑一遍什么也不改，只记下版本（用 dev 库的表结构试过：前后只多了 `schema_migrations`）。
 
 库在别的机器上、端口不对外时，可以用 SSH 隧道转到本机（见 `.env.example`）。隧道断着的时候，请求会等 10 秒报错；接回来以后不用重启后端。
 

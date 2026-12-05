@@ -108,9 +108,7 @@ class KnowledgeBase:
         files.follow_up = self  # 知识库的文件解析好了交到这里建索引（见 FileService._parse）
 
     async def start(self) -> None:
-        """在文件服务起来之后调（块的表连着文件表，资料库建表时要搬文件表里 11-10 以前的行）。上次没建完的由文件服务重新交过来（见 FileService.start）。"""
-        await self.chunks.setup()
-        await self.libraries.setup()
+        """在文件服务起来之后调：上次没建完的由文件服务重新交过来（见 FileService.start）。表在起服务时由迁移建好（见 app.migrations）。"""
         t = asyncio.create_task(self._work())
         self._tasks.add(t)
         t.add_done_callback(self._tasks.discard)

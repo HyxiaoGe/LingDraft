@@ -18,13 +18,9 @@ log = logging.getLogger(__name__)
 
 Exec = Callable[[str, tuple], Awaitable[list[dict]]]
 
-_DDL = "CREATE TABLE IF NOT EXISTS free_used_up (model text NOT NULL, until date NOT NULL, at timestamptz NOT NULL, PRIMARY KEY (model, until))"
-
-
 async def attach(catalog: Catalog, exec_: Exec) -> None:
     """起服务时：读出以前记下的，交给 catalog；之后头一次报用完的，在当前的事件循环（对话的）上写一行，不等它写完。
     报用完的地方有在事件循环里的（主 agent、子 agent），也有在别的线程里的（起标题这些内部用途），所以都交回这个循环去写。"""
-    await exec_(_DDL, ())
     known = {(r["model"], r["until"]) for r in await exec_("SELECT model, until FROM free_used_up", ())}
     loop = asyncio.get_running_loop()
 

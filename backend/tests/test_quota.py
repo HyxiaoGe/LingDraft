@@ -230,8 +230,6 @@ def test_postgres_usage_counts_like_the_memory_one():
 
     _, _, runs = aio.run(open_storage(config.DATABASE_URL))
     usage = PostgresUsage(runs._exec)
-    aio.run(usage.setup())
-    aio.run(usage.setup())  # 再跑一遍也没事
     now = costs.now()
     for rid, turn, status in (("r1", "turn1", ERROR), ("r2", "turn2", SUCCESS), ("r3", "turn1", SUCCESS)):
         aio.run(runs.create(rid, "t1", "say", turn, None))
