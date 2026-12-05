@@ -49,7 +49,7 @@ cd ../frontend && npm install && npm run dev                    # http://localho
   - `LINGDRAFT_FILES_DIR`：用户传的文件原件放哪，默认数据目录下的 `files/`；`FILE_PARSE_TIMEOUT_S`：解析一个文件最多多少秒，默认 60。
   - `LANGSMITH_TRACING=true` 加上 `LANGSMITH_API_KEY`：对话的过程传到 LangSmith（`app/tracing.py`），`LANGSMITH_PROJECT` 是传到哪个项目。每轮对话一条 trace，带着 thread_id；中间件那几层只留名字和用时。本机的 `.env` 只放 key、不开 tracing，给评测传实验用（见 `evals/README.md`）。
   - `DOUBAO_SPEECH_API_KEY`：语音输入（豆包流式语音识别 2.0，`POST /api/speech`）。豆包语音控制台的 key，不是方舟的 `ARK_API_KEY`。不配页面上就没有麦克风。默认资源 `volc.seedasr.sauc.duration`（按时长），要用别的设 `DOUBAO_SPEECH_RESOURCE_ID`。一次最多大约 60 秒，音频不入库。
-  - 语音朗读（豆包语音合成 2.0，`POST /api/tts`）用同一把 `DOUBAO_SPEECH_API_KEY`，只给登录用户。默认资源 `seed-tts-2.0`、音色 `zh_female_vv_uranus_bigtts`，要换设 `DOUBAO_TTS_RESOURCE_ID`、`DOUBAO_TTS_SPEAKER`。音频不存。
+  - 语音朗读（豆包语音合成 2.0，`POST /api/tts`）用同一把 `DOUBAO_SPEECH_API_KEY`，只给登录用户。默认资源 `seed-tts-2.0`、音色 `zh_female_vv_uranus_bigtts`，要换设 `DOUBAO_TTS_RESOURCE_ID`、`DOUBAO_TTS_SPEAKER`。念过的段按“资源 + 音色 + 文字”的哈希存在 `LINGDRAFT_TTS_CACHE_DIR`（默认数据目录下的 `tts/`），同样的字再念不再找豆包、不再计费；总量超过 `LINGDRAFT_TTS_CACHE_MB`（默认 500）删最久没念过的。
 - 外部服务：
   - `AGENT_TOOLS_URL`、`AGENT_TOOLS_API_KEY`：agent-tools 网关，管搜索、读网页、查文档、天气、地图、航班火车、生图。都走网关的 MCP（`/search/mcp`、`/reader/mcp`、`/context7/mcp`、`/weather/mcp`、`/maps/mcp`、`/flyai/mcp`、`/image/v2/mcp`），起服务时连上取工具；没连上的先这样起来（搜索、读网页、画图、地图、航班火车是同名的占位工具，调了说服务暂时连不上；天气、查文档先不带），后台每分钟再试，连上一个换一个。画的图存在 image-service 里，按编号经网关取、删（`/image/v1/images/{id}`）。跑命令走网关的 `/sandbox/v1`（不是 MCP），`LINGDRAFT_SANDBOX=0` 关掉。
   - `FUSION_URL`：新对话页的“今日灵感”从 Fusion 取。
@@ -292,7 +292,7 @@ SSE 事件：
 - 身份（`app/identity.py`）：每个请求带 `Authorization: Bearer`，是灵稿自己签的游客令牌（`sub` 带 `guest:` 前缀），或 auth 服务的 access token（按 JWKS 验签，锁定签发者、audience 和 `type=access`；验过再查 auth 的 Redis 里的吊销标记，Redis 不通就放行）。三档：游客、登录用户、管理员。auth 服务的公钥取不到返回 503。
   - `GET /api/auth/config`：`{login, auth_url, client_id, speech, tts}`，`login` 为 false 是没开登录（没配 `AUTH_CLIENT_ID`），页面不显示登录入口。`speech` 为 true 是配了语音输入的 key，页面才显示麦克风。`tts` 为 true 是能朗读（同一把 key），登录用户的回答下面才有“朗读”。
   - `POST /api/speech`：把说完的一段话转成文字。请求体是 16 kHz、16-bit、单声道 PCM（最多大约 60 秒），返回 `{text}`。要登录或游客令牌。没配 key 是 503（`detail.code` 是 `speech_unavailable`）；太短、没声音是 422（`speech_empty`）；格式不对是 422（`speech_invalid`）；太长是 413（`speech_too_long`）。音频不入库，模型只看见转出来的字。
-  - `POST /api/tts`（json `{text}`）：把一段要念的文字念成 mp3（`audio/mpeg`）。页面先跳过代码块、表格、公式这些，按句子切成 300 字上下的段；一段最多 1000 字，再长 413（`tts_too_long`），空的 422（`tts_empty`）。游客 403（`tts_login`），没配 key 503（`tts_unavailable`），豆包那边出错 502（`tts_failed`）。音频不存。
+  - `POST /api/tts`（json `{text}`）：把一段要念的文字念成 mp3（`audio/mpeg`）。页面先跳过代码块、表格、公式这些，按句子切成 300 字上下的段；一段最多 1000 字，再长 413（`tts_too_long`），空的 422（`tts_empty`）。游客 403（`tts_login`），没配 key 503（`tts_unavailable`），豆包那边出错 502（`tts_failed`）。念过的段直接给服务器上存着的，不再计费。
   - `POST /api/auth/guest`：领一个游客身份，`{token, expires_at}`。一个地址一天领太多返回 429（`detail.code` 是 `guests_per_ip`，带每个地址一天几个、登录后的额度）。
   - `GET /api/auth/me`：`{sub, tier, email, guest}`。
   - `POST /api/auth/claim`（json `{guest_token}`）：登录以后把游客期间的对话并进账号，返回 `{moved}`。游客令牌不对 400，自己还是游客 403。

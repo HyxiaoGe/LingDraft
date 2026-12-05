@@ -50,6 +50,7 @@ def _auth():
 def _files_dir(tmp_path, monkeypatch):
     """用户发的文件的原件存在这个测试自己的临时目录里。"""
     monkeypatch.setattr(config, "FILES_DIR", tmp_path / "files")
+    monkeypatch.setattr(config, "TTS_CACHE_DIR", tmp_path / "tts")  # 朗读的缓存也是
 
 
 @pytest.fixture(autouse=True)
