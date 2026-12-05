@@ -97,6 +97,63 @@ def _client(headers=None):
     return TestClient(api_main.app, headers=headers if headers is not None else USER)
 
 
+def _ok_handler(calls, audio=b"mp3"):
+    def handler(req: httpx.Request):
+        calls.append(json.loads(req.content)["req_params"]["text"])
+        return httpx.Response(200, text="\n".join([_line(code=0, data=_b64(audio)), _line(code=DONE, message="OK")]))
+    return handler
+
+
+def test_same_text_is_synthesized_once(monkeypatch):
+    monkeypatch.setattr(config, "DOUBAO_SPEECH_API_KEY", "speech-key")
+    calls = []
+    handler = _ok_handler(calls)
+    assert run_async(synthesize("你好。", client=_client_with(handler))) == b"mp3"
+    assert run_async(synthesize(" 你好。 ", client=_client_with(handler))) == b"mp3"  # 前后空白不算不同
+    assert calls == ["你好。"]
+    run_async(synthesize("再见。", client=_client_with(handler)))
+    assert calls == ["你好。", "再见。"]
+    # 换了音色是另一份
+    monkeypatch.setattr(config, "DOUBAO_TTS_SPEAKER", "zh_male_other")
+    run_async(synthesize("你好。", client=_client_with(handler)))
+    assert calls == ["你好。", "再见。", "你好。"]
+    assert len(list(config.TTS_CACHE_DIR.glob("*.mp3"))) == 3
+    assert not list(config.TTS_CACHE_DIR.glob("*.tmp"))
+
+
+def test_failed_synthesis_is_not_cached(monkeypatch):
+    monkeypatch.setattr(config, "DOUBAO_SPEECH_API_KEY", "speech-key")
+    with pytest.raises(TtsError):
+        run_async(synthesize("你好", client=_client_with(lambda req: httpx.Response(500))))
+    assert not config.TTS_CACHE_DIR.exists() or not list(config.TTS_CACHE_DIR.iterdir())
+    calls = []
+    assert run_async(synthesize("你好", client=_client_with(_ok_handler(calls)))) == b"mp3"
+    assert calls == ["你好"]
+
+
+def test_cache_prunes_least_recently_read(monkeypatch):
+    import os
+    import time
+    monkeypatch.setattr(config, "DOUBAO_SPEECH_API_KEY", "speech-key")
+    monkeypatch.setattr(config, "TTS_CACHE_MAX_BYTES", 250)
+    calls = []
+    handler = _ok_handler(calls, audio=b"x" * 100)
+    for i, word in enumerate(["一", "二"]):
+        run_async(synthesize(word, client=_client_with(handler)))
+        for p in config.TTS_CACHE_DIR.glob("*.mp3"):  # 让先存的显得更旧
+            if p.stat().st_mtime > time.time() - 1:
+                os.utime(p, (time.time() - 100 + i * 10,) * 2)
+    run_async(synthesize("一", client=_client_with(handler)))  # 又念了“一”：它变成最近的
+    assert calls == ["一", "二"]
+    run_async(synthesize("三", client=_client_with(handler)))  # 300 > 250：删到 225 以下，先删最久没念过的“二”
+    assert len(list(config.TTS_CACHE_DIR.glob("*.mp3"))) == 2
+    run_async(synthesize("一", client=_client_with(handler)))
+    run_async(synthesize("三", client=_client_with(handler)))
+    assert calls == ["一", "二", "三"]
+    run_async(synthesize("二", client=_client_with(handler)))
+    assert calls == ["一", "二", "三", "二"]
+
+
 def test_tts_http(monkeypatch):
     c = _client()
     assert c.post("/api/tts", json={"text": "你好"}).status_code == 503  # 测试不带语音 key

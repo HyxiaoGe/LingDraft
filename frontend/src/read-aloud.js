@@ -63,7 +63,7 @@ export function toggleRead(key, markdown) {
   };
   set(me);
   const alive = () => cur === me && !abort.signal.aborted;
-  const fetchPart = (i) => synthesizeSpeech(parts[i], abort.signal).then((buf) => ac.decodeAudioData(buf));
+  const fetchPart = (i) => cachedSpeech(parts[i], abort.signal).then((buf) => ac.decodeAudioData(buf));
   const play = (buffer) => new Promise((resolve) => {
     source = ac.createBufferSource();
     source.buffer = buffer;
@@ -96,4 +96,30 @@ function flash(key, state) {
   const me = { key, state };
   set(me);
   setTimeout(() => cur === me && set(null), 2000);
+}
+
+// 这一页里念过的段：同一段再念不再问后端（后端也存着，见 app/tts.py，这层省的是来回）。存的是 mp3，
+// 解码会把 ArrayBuffer 交出去，所以每次给一份拷贝。超过 MEM_MAX 字节从最久没用的删起，刷新就没了
+const MEM_MAX = 20 * 1024 * 1024;
+const mem = new Map(); // text → ArrayBuffer，Map 的顺序就是最近用过的在后面
+let memBytes = 0;
+
+export async function cachedSpeech(text, signal, fetcher = synthesizeSpeech) {
+  const hit = mem.get(text);
+  if (hit) {
+    mem.delete(text);
+    mem.set(text, hit);
+    return hit.slice(0);
+  }
+  const buf = await fetcher(text, signal);
+  if (!mem.has(text) && buf.byteLength <= MEM_MAX) {
+    mem.set(text, buf.slice(0));
+    memBytes += buf.byteLength;
+    for (const [k, v] of mem) {
+      if (memBytes <= MEM_MAX) break;
+      mem.delete(k);
+      memBytes -= v.byteLength;
+    }
+  }
+  return buf;
 }

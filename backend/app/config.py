@@ -55,6 +55,9 @@ DOUBAO_SPEECH_RESOURCE_ID = (os.environ.get("DOUBAO_SPEECH_RESOURCE_ID") or "").
 # 语音朗读（豆包语音合成 2.0，见 app/tts.py）。用上面同一把 key；音色换 DOUBAO_TTS_SPEAKER
 DOUBAO_TTS_RESOURCE_ID = (os.environ.get("DOUBAO_TTS_RESOURCE_ID") or "").strip() or "seed-tts-2.0"
 DOUBAO_TTS_SPEAKER = (os.environ.get("DOUBAO_TTS_SPEAKER") or "").strip() or "zh_female_vv_uranus_bigtts"
+# 念过的段存在数据卷里，同样的字、同样的音色再念不再找豆包（按字计费）。超过上限删最久没念过的
+TTS_CACHE_DIR = Path(os.environ.get("LINGDRAFT_TTS_CACHE_DIR", DATA_DIR / "tts"))
+TTS_CACHE_MAX_BYTES = int(os.environ.get("LINGDRAFT_TTS_CACHE_MB", "500")) * 1024 * 1024
 
 DEEPSEEK_BASE_URL = os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
 DEEPSEEK_API_KEY = os.environ.get("DEEPSEEK_API_KEY")

@@ -598,7 +598,7 @@ class TtsBody(BaseModel):
 
 @app.post("/api/tts")
 async def text_to_speech(who: Who, body: TtsBody):
-    """把一段要念的文字念成 mp3（页面已经跳过了代码块、表格这些，按句子切好）。只给登录用户：游客 403。音频不存。"""
+    """把一段要念的文字念成 mp3（页面已经跳过了代码块、表格这些，按句子切好）。只给登录用户：游客 403。念过的段存在服务器上（见 app/tts.py），同样的字再念不再计费。"""
     try:
         if who.guest:
             raise TtsError("tts_login")
