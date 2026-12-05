@@ -45,8 +45,8 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2  # 从 v8 起没有 v10 这种浮动标签，钉到具体版本
         with:
           version: "0.11.16"
       - name: 后端测试
@@ -57,7 +57,7 @@ jobs:
           uv run pytest -q
           LINGDRAFT_TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/postgres uv run pytest -q
           uvx ruff@0.15.10 check app tests
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
