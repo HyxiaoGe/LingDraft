@@ -210,28 +210,6 @@ class MemoryRunStore:
         return Pending(row["text"], row["thinking"]) if row else None
 
 
-_POSTGRES_DDL = (
-    """CREATE TABLE IF NOT EXISTS runs (
-        id text PRIMARY KEY, seq bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
-        thread_id text NOT NULL, kind text NOT NULL, turn_id text, status text NOT NULL,
-        created_at timestamptz NOT NULL, started_at timestamptz, ended_at timestamptz,
-        error_type text, error text, traceback text, version text)""",
-    "CREATE INDEX IF NOT EXISTS runs_thread_idx ON runs (thread_id, seq)",
-    "CREATE INDEX IF NOT EXISTS runs_status_idx ON runs (status, seq)",
-    "CREATE INDEX IF NOT EXISTS runs_turn_idx ON runs (turn_id, seq)",  # 算额度时查一轮最后一次执行的状态（见 app.quota）
-    """CREATE TABLE IF NOT EXISTS pending_messages (
-        thread_id text NOT NULL, mode text NOT NULL, text text NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,
-        thinking boolean, PRIMARY KEY (thread_id, mode))""",
-    "ALTER TABLE pending_messages ADD COLUMN IF NOT EXISTS thinking boolean",  # 2026-11-05 加的，之前建好的表补上
-    # 2026-11-10 到 11-11 这张表还有一列 work（排着的那句是不是 Work）：模式改成按对话定以后不用了，建好的表里那一列留着不管
-    "CREATE TABLE IF NOT EXISTS thread_owners (thread_id text PRIMARY KEY, owner text NOT NULL, created_at timestamptz NOT NULL)",
-    "CREATE INDEX IF NOT EXISTS thread_owners_owner_idx ON thread_owners (owner)",
-    "ALTER TABLE thread_owners ADD COLUMN IF NOT EXISTS pinned_at timestamptz",  # 2026-11-07 加的置顶，之前建好的表补上
-    "ALTER TABLE thread_owners ADD COLUMN IF NOT EXISTS unread integer NOT NULL DEFAULT 0",  # 2026-11-13 加的未读，同上
-    "ALTER TABLE thread_owners ADD COLUMN IF NOT EXISTS notice jsonb",
-    "ALTER TABLE thread_owners ADD COLUMN IF NOT EXISTS summary jsonb",  # 2026-11-13 加的列表里算好的那几项，同上；老对话是空的，第一次取列表时算
-    "ALTER TABLE thread_owners ADD COLUMN IF NOT EXISTS summary_rev integer NOT NULL DEFAULT 0",
-)
 
 
 
@@ -243,12 +221,6 @@ class PostgresRunStore:
 
     def __init__(self, pool: AsyncConnectionPool) -> None:
         self.pool = pool  # 连接参数见 graph.postgres_pool：自动提交、行是字典
-
-    async def setup(self) -> None:
-        """表没建的先建。"""
-        async with self.pool.connection() as conn:
-            for sql in _POSTGRES_DDL:
-                await conn.execute(sql)
 
     async def _exec(self, sql: str, params: tuple = ()) -> list[dict]:
         async with self.pool.connection() as conn:

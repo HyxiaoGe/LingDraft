@@ -38,6 +38,7 @@ from langchain_core.messages.ai import UsageMetadata, add_usage
 from langchain_core.outputs import ChatGenerationChunk
 
 from app import config, model_catalog
+from app.migrations import migrate
 
 log = logging.getLogger(__name__)
 
@@ -319,37 +320,11 @@ LEDGER = Ledger()
 
 _COLUMNS = ("started_at", "provider", "model", "purpose", "thread_id", "turn_id", "owner", "status",
             "input_tokens", "cached_tokens", "output_tokens", "yuan", "billed", "rate", "version")
-_DDL = (
-    """CREATE TABLE IF NOT EXISTS model_costs (
-        seq BIGSERIAL PRIMARY KEY,
-        started_at TIMESTAMPTZ NOT NULL,
-        provider TEXT NOT NULL,
-        model TEXT NOT NULL,
-        purpose TEXT NOT NULL,
-        thread_id TEXT,
-        turn_id TEXT,
-        owner TEXT,
-        status TEXT NOT NULL,
-        input_tokens INTEGER,
-        cached_tokens INTEGER,
-        output_tokens INTEGER,
-        yuan DOUBLE PRECISION,
-        billed DOUBLE PRECISION,
-        rate JSONB,
-        version TEXT
-    )""",
-    "CREATE INDEX IF NOT EXISTS model_costs_started ON model_costs (started_at)",
-    "CREATE INDEX IF NOT EXISTS model_costs_turn ON model_costs (thread_id, turn_id)",
-    "ALTER TABLE model_costs ADD COLUMN IF NOT EXISTS owner TEXT",  # 2026-11-06 加的（额度按人算），之前建好的表补上
-    "CREATE INDEX IF NOT EXISTS model_costs_owner ON model_costs (owner, started_at)",
-    # 2026-11-09 加的：算给用户的（免费额度按正常价）。之前的行是空的，额度按 yuan 算（免费额度的那些就是 0）
-    "ALTER TABLE model_costs ADD COLUMN IF NOT EXISTS billed DOUBLE PRECISION",
-)
 
 
 class PostgresLedger:
     """写进 model_costs 表。自己开一个连接，不用对话的连接池：同步调用（整理记忆、评测的裁判）也要记，后台线程里用同步的连接最简单。
-    第一次写时建表；连接断了重连一次。"""
+    第一次连上时跑一遍迁移；连接断了重连一次。"""
 
     def __init__(self, url: str) -> None:
         self.url = url
@@ -370,8 +345,7 @@ class PostgresLedger:
 
         if self._conn is None or self._conn.closed:
             self._conn = psycopg.connect(self.url, autocommit=True, connect_timeout=10)
-            for sql in _DDL:
-                self._conn.execute(sql)
+            migrate(self._conn)  # 表由迁移建（见 app.migrations）：命令行、评测只记账不起服务时也建得上
         values = [tuple(Jsonb(r[k]) if k == "rate" and r[k] is not None else r[k] for k in _COLUMNS) for r in rows]
         with self._conn.cursor() as cur:
             cur.executemany(f"INSERT INTO model_costs ({', '.join(_COLUMNS)}) VALUES ({', '.join(['%s'] * len(_COLUMNS))})", values)
@@ -414,7 +388,7 @@ def report(url: str, days: int) -> str:
     with psycopg.connect(url, row_factory=dict_row, connect_timeout=10) as conn:
         try:
             rows = conn.execute(_REPORT, (days,)).fetchall()
-        except psycopg.errors.UndefinedTable:  # 表在第一次记账时才建
+        except psycopg.errors.UndefinedTable:  # 这个库还没跑过迁移（没起过服务、没记过账）
             return "还没记过账"
     lines = [f"{'日期':<10}  {'厂商':<10}  {'模型':<32} {'算了钱':>5} {'不知道':>5} {'输入':>11} {'命中缓存':>11} {'输出':>10} {'元':>9}"]
     for day in sorted({r["day"] for r in rows}):

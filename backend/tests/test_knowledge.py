@@ -20,6 +20,7 @@ from app.knowledge import text
 from app.knowledge.remote import HashEmbedder
 from app.graph.research.agent import TurnMiddleware
 from app.knowledge.libraries import LEGACY_NAME, Library, PostgresLibraryStore
+from app.migrations import load
 from app.knowledge.service import KnowledgeBase, NoSuchLibrary, SearchUnavailable, rrf, workspace
 from app.knowledge.store import Found, MemoryChunkStore
 from tests.auth_helpers import USER, bearer, guest_token, user_token
@@ -435,6 +436,11 @@ def test_conversations_from_before_libraries_keep_their_file_list():
     assert run_async(TurnMiddleware._kb_libraries({"kb_files": []}, None)) == []
 
 
+async def _run_baseline(pool):
+    async with pool.connection() as conn:
+        await conn.execute(load()[0].sql, prepare=False)
+
+
 @pytest.mark.skipif(not config.DATABASE_URL, reason="搬旧数据只在 Postgres 上有")
 def test_postgres_moves_old_knowledge_base_files_into_a_library():
     rr, client = _api()
@@ -442,15 +448,15 @@ def test_postgres_moves_old_knowledge_base_files_into_a_library():
     for fid, owner in (("file-00000000000000a1", "u1"), ("file-00000000000000a2", "u1"), ("file-00000000000000b1", "u2")):
         aio.run(store.add(FileRow(id=fid, owner=owner, workspace_id=workspace(owner), name=f"{fid}.md", type="markdown", size=1, storage="none")))
     libraries = PostgresLibraryStore(rr.run_store.pool)
-    aio.run(libraries.setup())
-    aio.run(libraries.setup())  # 再起一次不会再搬、不会多建
+    aio.run(_run_baseline(rr.run_store.pool))
+    aio.run(_run_baseline(rr.run_store.pool))  # 再跑一次不会再搬、不会多建
     (mine,) = aio.run(libraries.of_owner("u1"))
     assert mine.name == LEGACY_NAME and len(aio.run(libraries.of_owner("u2"))) == 1
     assert [r.id for r in aio.run(store.of_workspace(workspace(mine.id)))] == ["file-00000000000000a1", "file-00000000000000a2"]
     assert aio.run(store.of_workspace(workspace("u1"))) == []
     # 搬过以后旧版本又收了一个（换版本的那一会儿）：下次起来搬进已有的“我的资料”，不再建、也不会因为重名起不来
     aio.run(store.add(FileRow(id="file-00000000000000a3", owner="u1", workspace_id=workspace("u1"), name="a3.md", type="markdown", size=1, storage="none")))
-    aio.run(libraries.setup())
+    aio.run(_run_baseline(rr.run_store.pool))
     assert [lib.id for lib in aio.run(libraries.of_owner("u1"))] == [mine.id]
     assert len(aio.run(store.of_workspace(workspace(mine.id)))) == 3
 

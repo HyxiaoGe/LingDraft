@@ -49,6 +49,7 @@ from app.knowledge.remote import HashEmbedder
 from app.knowledge.libraries import Library, LibraryStore, MemoryLibraryStore, PostgresLibraryStore
 from app.knowledge.service import KnowledgeBase
 from app.knowledge.store import ChunkStore, MemoryChunkStore, PostgresChunkStore
+from app.migrations import amigrate
 from app.graph.research import history
 from app.graph.research.agent import TURN_END, ChatContext, fallback_title, now, stop_turn
 from app.graph.research.graph import (
@@ -364,7 +365,7 @@ def _asks(snap) -> list[dict]:
 
 async def open_storage(url: str) -> tuple[AsyncPostgresSaver, AsyncPostgresStore, PostgresRunStore]:
     """对话的存储：检查点、长期记忆的 Store、运行记录，存在同一个 Postgres 里、共用一个连接池（见 graph.postgres_pool）。
-    表没建的先建（检查点的 setup 会跑完 LangGraph 的迁移）。没配库、连不上都抛 RuntimeError，服务启动时就报出来（见 main 的 lifespan）。
+    表没建的先建：检查点、Store 的 setup 跑 LangGraph 自己的迁移，别的表跑 app.migrations。没配库、连不上都抛 RuntimeError，服务启动时就报出来（见 main 的 lifespan）。
     Store 不开向量搜索：dev 的库没有 pgvector，记忆整份取出来放进系统提示词，用不上按相似度查（见 memory.py）。"""
     pool = await postgres_pool(url)
     try:
@@ -372,7 +373,10 @@ async def open_storage(url: str) -> tuple[AsyncPostgresSaver, AsyncPostgresStore
         await saver.setup()  # 连不上的话停在这里：Store 一建就起后台任务，连不上时不建它
         store, runs = AsyncPostgresStore(pool), PostgresRunStore(pool)
         await store.setup()
-        await runs.setup()
+        async with pool.connection() as conn:  # 灵稿自己的表（运行记录、文件、资料库、定时任务、账……）都由迁移建
+            done = await amigrate(conn)
+        if done:
+            log.info("跑了表结构的迁移：%s", "、".join(done))
     except BaseException as e:
         await pool.close()
         if isinstance(e, PoolTimeout):
@@ -442,8 +446,7 @@ class ResearchRunner(BaseRunner):
         # 用户发的文件：原件在数据卷上，文字和文件表在运行记录的库里；在这里起后台的解析、清理（见 app.files.service）
         self.files = files or FileService(open_files(self.run_store), config.FILES_DIR, isolated=config.FILE_PARSE_ISOLATED,
                                           timeout=config.FILE_PARSE_TIMEOUT_S)
-        # 资料库：文件也在文件表里，解析好了交给它建索引（先挂上再起文件服务：重启时还没建完的会被交回来）；块的表连着文件表、
-        # 资料库建表时要搬文件表里 11-10 以前的行，都在文件服务起来以后建。
+        # 资料库：文件也在文件表里，解析好了交给它建索引（先挂上再起文件服务：重启时还没建完的会被交回来）。
         # 假模型跑的（本机、测试）用假向量、不重排，不调百炼
         embedder, reranker = (HashEmbedder(), None) if fake else kb_remote.live()
         self.kb = KnowledgeBase(self.files, open_chunks(self.run_store), embedder, reranker, open_libraries(self.run_store))
@@ -451,7 +454,6 @@ class ResearchRunner(BaseRunner):
         aio.run(self.kb.start())
         # 定时任务（见 app.scheduled）：表跟着运行记录放；到点发起的循环由服务启动时开（见 start_schedule），测试、命令行不开
         self.tasks = ScheduledTasks(open_tasks(self.run_store))
-        aio.run(self.tasks.store.setup())
         self._schedule_job = None
         self._scheduled: dict[str, str] = {}  # 定时任务发起、还没结束的执行（运行的 id → 任务的编号）：结束时把结果记到任务上
         self.workers = workers or config.RESEARCH_WORKERS

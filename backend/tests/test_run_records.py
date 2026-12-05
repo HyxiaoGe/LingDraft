@@ -15,6 +15,7 @@ from app.api.research_runner import ResearchRunner
 from app.api.research_runner import open_storage as REAL_OPEN_STORAGE  # 导入时还没被 conftest 换掉
 from app.api.run_store import LOST, QUEUE, MemoryRunStore, PostgresRunStore
 from app.graph.research.graph import postgres_pool
+from app.migrations import amigrate
 from tests.research_helpers import SIMPLE, events, flaky_runner, hold_model, last, new, say, wait_until
 from tests.auth_helpers import ADMIN, USER  # 跨所有人的运行记录只有管理员能看
 
@@ -53,6 +54,11 @@ class _Sync:
         return lambda *a, **kw: aio.run(method(*a, **kw))
 
 
+async def _migrate(pool):
+    async with pool.connection() as conn:
+        await amigrate(conn)
+
+
 @pytest.fixture(params=["memory", "postgres"])
 def store(request):
     if request.param == "memory":
@@ -63,7 +69,7 @@ def store(request):
     pool = aio.run(postgres_pool(config.DATABASE_URL))
     try:
         s = PostgresRunStore(pool)
-        aio.run(s.setup())
+        aio.run(_migrate(pool))
         yield _Sync(s)
     finally:
         aio.run(pool.close())
