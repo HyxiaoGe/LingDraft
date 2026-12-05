@@ -2,13 +2,10 @@
 
 从一个想法，到一份拿得出手的作品。
 
-> **在线试用**：<https://lingdraft.seanfield.org>，不注册也能直接用：游客每天大约能问 5 次，登录后额度更多。
->
-> **现在的状态**：个人项目，作者自己每天在用，部署在自己的服务器上，合并到 master 就自动上线。
->
-> **适合谁**：想要一个能搜索、回答标来源、能把结果写成文件的中文 AI 助手的人；对开发者来说，也是一套 LangChain `create_agent` 加自写运行层的完整工程参考。
->
-> [本地运行](#本地运行) · [后端开发说明](backend/README.md) · [更新记录](CHANGELOG.md) · [许可证](#许可证)
+[![CI](https://github.com/HyxiaoGe/LingDraft/actions/workflows/ci.yml/badge.svg)](https://github.com/HyxiaoGe/LingDraft/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
+[在线体验](https://lingdraft.seanfield.org) · [本地运行](#本地运行) · [开发文档](backend/README.md) · [更新记录](CHANGELOG.md)
 
 一个能搜、能读、回答会标来源的 AI 对话 agent。能看用户发的图和文件，能查用户自己的资料库；用户要成品时，把文档、网页、代码写成文件，右栏边写边看，改一次出一版。做到一半碰到只有用户能定的地方，会停下来问，等回答了接着做。还能定时：说一句“每天早上 8 点给我一份 AI 新闻简报”，到点它在这段对话里自己多跑一轮，结果留着等人回来看。主 agent 和子 agent 都是 LangChain 的 `create_agent`，上面挂着自己写的 16 个中间件。运行层也是自己写的，管排队、停止、插话、停下来问用户、到点发起定时任务和断线续看。默认用 DeepSeek，另外直连了 7 家模型，“自动”按第一句话挑模型。检查点、长期记忆、运行记录、定时任务、资料库的向量和成本账都存在 Postgres。
 
