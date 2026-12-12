@@ -7,7 +7,7 @@ SKILL.md 开头的 YAML 写名字和什么时候用，后面是给模型看的�
 
 比标准多的两项都放在 metadata 里（标准留给接入方自己用的键值）：
 - title：页面上显示的中文名；
-- requires：要有哪个工具才用得上。现在只认 run_command：不能跑命令的对话（普通对话、游客、没配沙箱）不给这个技能。
+- requires：什么对话才给这个技能。work 是工作任务里给；run_command 是要能跑命令才给（工作任务、登录用户、配了沙箱）。
 
 SKILL.md 写错了启动时就报错（建工具时读一遍），不等到模型去读的那一刻。各个技能从哪儿来、改了什么见本目录的 README.md。
 """
@@ -27,6 +27,7 @@ MAX_NAME = 64
 MAX_DESCRIPTION = 1024
 MAX_BODY = 20_000  # 字符。标准建议正文 5000 token 以内：一读就是整篇进上下文
 KEYS = frozenset({"name", "description", "license", "compatibility", "metadata", "allowed-tools"})  # 标准里有的；别的多半是写错了
+WORK = "work"
 RUN = "run_command"
 _FRONTMATTER = re.compile(r"\A---\n(.*?)\n---\n(.*)\Z", re.DOTALL)
 _NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -43,6 +44,7 @@ class Skill:
     description: str  # 给模型看：做什么、什么时候用（目录里的那一行）
     body: str  # 说明正文，模型读了才给
     needs_run: bool  # 要能跑命令才用得上
+    needs_work: bool = False  # 要在工作任务里才给
 
 
 def load(directory: Path) -> Skill:
@@ -85,9 +87,10 @@ def load(directory: Path) -> Skill:
     if not title:
         raise bad("的 metadata 里没有 title（页面上显示的中文名）")
     requires = extras.get("requires", "")
-    if requires not in ("", RUN):
-        raise bad(f"的 metadata.requires 只认 {RUN}：{requires!r}")
-    return Skill(name=name, title=title, description=" ".join(description.split()), body=body, needs_run=requires == RUN)
+    if requires not in ("", WORK, RUN):
+        raise bad(f"的 metadata.requires 只认 {WORK}、{RUN}：{requires!r}")
+    return Skill(name=name, title=title, description=" ".join(description.split()), body=body,
+                 needs_run=requires == RUN, needs_work=requires in (WORK, RUN))
 
 
 @cache

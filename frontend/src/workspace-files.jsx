@@ -160,7 +160,7 @@ function Tile({ it, tid, onOpen }) {
 const parts = new Map();
 
 // 文件从哪取：对话里发的（按对话编号）还是资料库里的。key 变了才重新取
-const fromThread = (tid) => ({ key: tid, parts: (id, sig) => threadFileParts(tid, id, sig), blob: (id, sig) => threadFileBlob(tid, id, sig),
+const fromThread = (tid) => ({ key: tid, tid, parts: (id, sig) => threadFileParts(tid, id, sig), blob: (id, sig) => threadFileBlob(tid, id, sig),
   download: (f) => downloadThreadFile(tid, f) });
 const fromKnowledge = { key: "kb", parts: knowledgeFileParts, blob: knowledgeFileBlob, download: downloadKnowledgeFile };
 
@@ -222,7 +222,7 @@ function usePage(src, id) {
     setError(null);
     if (!src.key || !id) return undefined;
     const ctl = new AbortController();
-    src.blob(id, ctl.signal).then((b) => b.arrayBuffer()).then((bytes) => { if (!ctl.signal.aborted) setGot({ id, html: previewDoc(decodePage(bytes)) }); })
+    src.blob(id, ctl.signal).then((b) => b.arrayBuffer()).then((bytes) => { if (!ctl.signal.aborted) setGot({ id, html: previewDoc(decodePage(bytes), src.tid) }); })
       .catch((e) => { if (!ctl.signal.aborted) setError(e.status === 404 ? "gone" : "failed"); });
     return () => ctl.abort();
   }, [src.key, id, tries]); // eslint-disable-line react-hooks/exhaustive-deps -- 同上

@@ -42,6 +42,29 @@ describe("previewDoc：脚本放在页面自己的脚本之前", () => {
   it("脚本里没有会提前收掉 <script> 的字", () => {
     expect(STORAGE_SHIM).not.toMatch(/<\/script/i);
   });
+  it("给了对话编号时把 images/<uuid> 换成这段对话的取图地址，别的路径不动", () => {
+    const id = "550e8400-e29b-41d4-a716-446655440000";
+    const id2 = "7C9E6679-7425-40DE-944B-E07FC1F90AE7";
+    const html = [
+      `<img src="images/${id}" alt="主图">`,
+      `<img src="./images/${id2}">`,
+      `<div style="background: url('images/${id}'), url(images/${id2})"></div>`,
+      `<img src="https://cdn.example.com/images/${id}">`,
+      `<img src="assets/images/${id}">`,
+      `<img src="images/logo.png">`,
+    ].join("\n");
+    const out = previewDoc(html, "thread-1").replace(TAG, "");
+    const base = "/api/research/threads/thread-1/images/";
+    expect(out).toBe([
+      `<img src="${base}${id}" alt="主图">`,
+      `<img src="${base}${id2.toLowerCase()}">`,
+      `<div style="background: url('${base}${id}'), url(${base}${id2.toLowerCase()})"></div>`,
+      `<img src="https://cdn.example.com/images/${id}">`,
+      `<img src="assets/images/${id}">`,
+      `<img src="images/logo.png">`,
+    ].join("\n"));
+    expect(previewDoc(html).replace(TAG, "")).toBe(html);
+  });
 });
 
 // 假的 window：locked 的像 sandbox 里那样一读就抛错

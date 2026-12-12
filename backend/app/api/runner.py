@@ -1,10 +1,9 @@
-"""两种场景共用的执行基础：占位、事件日志、读流（断线、刷新后接着读）；海报场景的执行器也在这里（GraphRunner）。
+"""对话运行的执行基础：占位、事件日志、读流（断线、刷新后接着读）。
 
 同一个线程同时只能有一次执行：请求被接受时就占位（排队也算），执行结束才释放，浏览器断开不影响。
 执行的事件先进日志、再由连接去读：断线或刷新后按事件 id 接着读，执行本身不受连接影响。
 对话的每次执行还记一行运行记录（见 app.api.run_store、ResearchRunner._arecord），和事件日志用同一个 id；出错时连同堆栈一起记下，也打进日志。
-怎么执行各场景自己写：海报是同步的图，放进一个工作线程跑（Playwright 同步浏览器绑定线程，PoC 不需要并发渲染）；
-对话是对话事件循环里的任务（见 app.api.research_runner.ResearchRunner）。
+对话的执行是对话事件循环里的任务（见 app.api.research_runner.ResearchRunner）。
 """
 from __future__ import annotations
 
@@ -15,19 +14,11 @@ import re
 import threading
 import uuid
 from collections import OrderedDict
-from collections.abc import AsyncIterator, Callable, Iterator
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any, Protocol
 
-from langgraph.types import Command
 from pydantic import BaseModel
-
-from app import config
-from app.graph.poster.graph import build_graph, open_sqlite_checkpointer
-from app.graph.poster.nodes import _element_view
-from app.llm import ArkPlanner, FakePlanner
 
 _THREAD_ID = re.compile(r"[0-9A-Za-z_-]{1,64}")
 HEARTBEAT_S = 15  # 这么久没有事件就发一行注释保活：nginx 之类的代理默认 60 秒没数据就断开
@@ -210,39 +201,6 @@ def _wake(waiters: list) -> None:
 _log = LocalEventLog()
 
 
-class Executor:
-    """先进先出的线程池，记着已提交、没跑完的任务数，据此判断新任务要不要排队。"""
-
-    def __init__(self, workers: int, name: str) -> None:
-        self.workers = workers
-        self._pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix=name)
-        self._mu = threading.Lock()
-        self._inflight = 0
-
-    def reserve(self) -> bool:
-        """为接下来的 submit 占一个名额；返回 True 表示前面没跑完的已经占满线程，这次要排队。"""
-        with self._mu:
-            self._inflight += 1
-            return self._inflight > self.workers
-
-    def submit(self, fn: Callable[[], None]) -> None:
-        """提交 reserve 过的任务，跑完归还名额；提交本身失败时由调用方 release。"""
-        def run():
-            try:
-                fn()
-            finally:
-                self.release()
-
-        self._pool.submit(run)
-
-    def release(self) -> None:
-        with self._mu:
-            self._inflight -= 1
-
-
-_poster_executor = Executor(1, "graph")
-
-
 def _sse_text(ev: dict, eid: str | None = None) -> str:
     head = f"id: {eid}\n" if eid else ""
     return f"{head}event: {ev['event']}\ndata: {json.dumps(ev['data'], ensure_ascii=False)}\n\n"
@@ -309,166 +267,3 @@ class BaseRunner:
     async def _snapshot(self, thread_id: str) -> AsyncIterator[str]:
         yield _sse_text({"event": "state", "data": self.state_view(thread_id)})
         yield _sse_text({"event": "end", "data": {}})
-
-
-class GraphRunner(BaseRunner):
-    """海报场景：同步的图放进工作线程跑，把图的 stream 变成 progress / node / interrupt / state 事件。"""
-
-    executor: Executor = _poster_executor
-
-    def __init__(self, fake: bool | None = None, data_dir: Path | None = None, out_dir: Path | None = None):
-        fake = config.USE_FAKE_PLANNER if fake is None else fake
-        self.out_dir = Path(out_dir or config.OUTPUT_DIR)
-        self.planner = FakePlanner() if fake else ArkPlanner()
-        self.graph = build_graph(self.planner, open_sqlite_checkpointer(Path(data_dir or config.DATA_DIR) / "checkpoints.sqlite"), self.out_dir)
-
-    def thread_dir(self, thread_id: str) -> Path:
-        """thread_id 来自 URL：先查格式，再确认解析后的路径仍在输出目录下。"""
-        base = self.out_dir.resolve()
-        if not valid_thread_id(thread_id) or (base / thread_id).resolve().parent != base:
-            raise ValueError(f"非法 thread_id：{thread_id!r}")
-        return self.out_dir / thread_id
-
-    def file_url(self, thread_id: str, path: str | None) -> str | None:
-        if not path:
-            return None
-        return f"{self.api_prefix}/{thread_id}/files/{Path(path).name}"
-
-    # ---- 查询 ----
-
-    def state_view(self, thread_id: str) -> dict:
-        snap = self.graph.get_state({"configurable": {"thread_id": thread_id}})
-        v = snap.values
-        if not v:
-            return {"thread_id": thread_id, "exists": False}
-        facts = v.get("facts", {})
-        pending = None
-        for task in snap.tasks:
-            for it in task.interrupts:
-                pending = it.value
-        return {
-            "thread_id": thread_id,
-            "exists": True,
-            "next": list(snap.next),
-            "request": v.get("request"),
-            "facts": {k: f.model_dump() for k, f in facts.items()},
-            "style": jsonable(v.get("style")),
-            "elements": [_element_view(e, facts) for e in v.get("elements", [])],
-            "versions": [
-                {"n": x.n, "note": x.note, "png_url": self.file_url(thread_id, x.png_path), "html_url": self.file_url(thread_id, x.html_path)}
-                for x in v.get("versions", [])
-            ],
-            "checks": jsonable(v.get("check_results", [])),
-            "notes": v.get("notes", []),
-            "exported": self._export_view(thread_id, v.get("exported")),
-            "interrupt": self._decorate_interrupt(thread_id, pending),
-        }
-
-    def _export_view(self, thread_id: str, exported: dict | None) -> dict | None:
-        if not exported:
-            return None
-        return {
-            "version": exported["version"],
-            "png_url": self.file_url(thread_id, exported["png"]),
-            "html_url": self.file_url(thread_id, exported["html"]),
-            "brief_url": self.file_url(thread_id, exported["brief"]),
-            "zip_url": f"/api/threads/{thread_id}/export",
-        }
-
-    def _decorate_interrupt(self, thread_id: str, payload: dict | None) -> dict | None:
-        if not payload:
-            return None
-        payload = dict(payload)
-        if payload.get("type") == "review":
-            payload["png_url"] = self.file_url(thread_id, payload.get("png_path"))
-            payload["html_url"] = self.file_url(thread_id, payload.get("html_path"))
-        return payload
-
-    def _summarize(self, thread_id: str, node: str, update: dict | None) -> dict:
-        out = {"node": node}
-        if not update:
-            return out
-        if node == "render" and update.get("versions"):
-            v = update["versions"][-1]
-            out.update({"version": v.n, "note": v.note, "png_url": self.file_url(thread_id, v.png_path)})
-        if node == "check":
-            out["checks"] = jsonable(update.get("check_results", []))
-        if update.get("notes"):
-            out["notes"] = update["notes"]
-        if "last_change" in update:
-            out["changed"] = update["last_change"]
-        if node == "export":
-            out["exported"] = self._export_view(thread_id, update.get("exported"))
-        return out
-
-    # ---- 执行 ----
-
-    def start(self, thread_id: str, request: str, product_image: str | None) -> AsyncIterator[str]:
-        return self._submit(thread_id, lambda: {"request": request, "product_image": product_image})
-
-    def resume(self, thread_id: str, payload: dict) -> AsyncIterator[str]:
-        return self._submit(thread_id, lambda: Command(resume=payload))
-
-    def _graph_events(self, thread_id: str, inp: Any) -> Iterator[dict]:
-        cfg = {"configurable": {"thread_id": thread_id}}
-        # subgraphs=True 是为了拿到 agent 子图里写的进度；子图自己的节点更新不往外吐，
-        # 子图里的中断会同时出现在子图和外层，只吐外层那一次
-        for ns, mode, chunk in self.graph.stream(inp, cfg, stream_mode=["updates", "custom"], subgraphs=True):
-            if mode == "custom":
-                yield {"event": "progress", "data": jsonable(chunk)}
-                continue
-            if ns != ():
-                continue
-            for node, update in chunk.items():
-                if node == "__interrupt__":
-                    yield {"event": "interrupt", "data": self._decorate_interrupt(thread_id, update[0].value)}
-                else:
-                    yield {"event": "node", "data": self._summarize(thread_id, node, update)}
-
-    def _submit(self, thread_id: str, make_input: Callable[[], Any]) -> AsyncIterator[str]:
-        """占位 → 算出图的输入（不通过就退位）→ 提交执行。占着位，别的请求改不了这个线程。"""
-        key = self._run_key(thread_id)
-        if not self.runs.admit(key):
-            raise RunConflict("这一步还在处理，等它完成后再提交")
-        try:
-            return self._launch(thread_id, make_input())
-        except BaseException:
-            self.runs.release(key)
-            raise
-
-    def _pump(self, run: str, events: Iterator[dict]) -> None:
-        for ev in events:
-            self.events.append(run, ev)
-
-    def _launch(self, thread_id: str, inp: Any) -> AsyncIterator[str]:
-        """开一段新的事件日志并提交执行，返回读这段日志的 SSE。执行结束才释放占位：浏览器断开、没人读都照常跑完。"""
-        key = self._run_key(thread_id)
-        run = self.events.open(key)
-        queued = self.executor.reserve()
-
-        def work():
-            try:
-                self.runs.started(key)
-                self.events.append(run, {"event": "started", "data": {}})
-                try:
-                    self._pump(run, self._graph_events(thread_id, inp))
-                except Exception as e:  # noqa: BLE001
-                    log.exception("执行出错：%s 运行 %s", key, run)
-                    self.events.append(run, {"event": "error", "data": {"message": str(e)}})
-                finally:
-                    self.runs.release(key)
-                try:
-                    self.events.append(run, {"event": "state", "data": self.state_view(thread_id)})
-                except Exception as e:  # noqa: BLE001
-                    self.events.append(run, {"event": "error", "data": {"message": str(e)}})
-            finally:
-                self.events.close(run)
-
-        try:
-            self.events.append(run, {"event": "thread", "data": {"thread_id": thread_id, "queued": queued}})  # 排队时也先把 id 给页面
-            self.executor.submit(work)
-        except BaseException:
-            self.executor.release()
-            self.events.close(run)
-            raise
-        return self._stream(run)

@@ -110,17 +110,6 @@ const message = ({ images, ...body }) => {
   return { method: "POST", body: fd };
 };
 
-export async function createThread(request, imageFile, onEvent) {
-  const fd = new FormData();
-  fd.append("request", request);
-  if (imageFile) fd.append("image", imageFile);
-  return sse("/api/threads", { method: "POST", body: fd }, onEvent);
-}
-
-export async function resumeThread(threadId, payload, onEvent) {
-  return sse(`/api/threads/${threadId}/resume`, postJson({ payload }), onEvent);
-}
-
 
 // ---- 对话 ----
 

@@ -1,12 +1,11 @@
 /* Tailwind（2026-11-07 Sean 定：前端用 Tailwind + CSS modules，照 Fusion 的做法）。
-   层的先后：theme → base（Tailwind 的样式重置 preflight，全站的 style.css，后面是对话页的变量、深色、焦点框、打印）→ components（各处共用的按钮、图标按钮、开关、报错条……）→ utilities。
+   层的先后：theme → base（Tailwind 的样式重置 preflight，后面是对话页的变量、深色、焦点框、打印）→ components（各处共用的按钮、图标按钮、开关、报错条……）→ utilities。
    CSS modules 不在层里，比所有层都优先（同名属性 module 说了算），所以 module 里改共用类（:global(.ws-btn) 之类）一定改得动。
    preflight 把浏览器的默认样式清掉了（2026-11-07 起）：外边距、内边距、边框都是 0，按钮和输入框没有底色、字跟着外面，列表没有圆点，图片和图标是块；
    要什么样子自己写，不用再写 border: 0、background: none 这类抵消默认的 */
 @layer theme, base, components, utilities;
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/preflight.css" layer(base);
-@import "./style.css" layer(base);
 @import "tailwindcss/utilities.css" layer(utilities);
 
 /* 颜色、字体、圆角、缓动指向下面 .ws 上的变量，深色主题跟着换：text-ink、bg-side、border-line、rounded-md…… */
@@ -47,6 +46,7 @@
 /* ---------- 对话页的底子：两栏，左边对话列表，右边对话。都挂在 .ws 下 ----------
    都保持安静：颜色只有墨色、一种靛青和几种状态色，标题和来源标题用宋体。 */
 @layer base {
+  html, body, #root { height: 100%; }
   .ws {
     --paper: #ffffff; --side: #f6f7f8; --hover: #eceef1; --sel: #e3e6ea;
     --line: #e3e6ea; --line2: #d3d7dd;
