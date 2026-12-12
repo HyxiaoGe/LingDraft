@@ -6,7 +6,7 @@ import asyncio
 import functools
 import json
 import operator
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 import httpx
@@ -20,7 +20,7 @@ from app import config, costs, model_catalog
 from app.costs import COST, MeteredChatModel
 from app.graph.research import history
 from app.graph.research.state import Turn, Usage
-from app.model_catalog import CHINA_TZ, Catalog, Rate
+from app.model_catalog import CHINA_TZ, Catalog, Free, Rate
 
 PRO, FLASH, HY4, M3 = "deepseek:deepseek-v4-pro", "deepseek:deepseek-flash", "hunyuan:hy4", "minimax:MiniMax-M3"
 FRI_10 = datetime(2026, 11, 6, 10, 0, tzinfo=CHINA_TZ)  # 周五上午：DeepSeek 的高峰
@@ -188,10 +188,13 @@ def test_unknown_usage_and_unpriced_models(rows):
     assert [(r["status"], r["input_tokens"], r["yuan"]) for r in rows] == [("no_usage", None, None), ("ok", 10_000, None)]
 
 
-def test_free_tier_costs_us_nothing_but_users_pay_the_normal_price(rows):
+def test_free_tier_costs_us_nothing_but_users_pay_the_normal_price(rows, monkeypatch):
     """免费额度是灵稿省的钱，不是用户的（2026-11-09 Sean 定）：账上记 0 元，算给用户的按没有免费额度时会用的模型算，
-    有 same_as 的按那个选项的模型，没有的（Auto 判为简单的用的 K3）按 Auto 的备用 Flash；消息上的钱数（每轮的额度）是算给用户的。"""
-    c = model_catalog.load()
+    有 same_as 的按那个选项的模型，没有的（Auto 判为简单的用的 K3，线上用完删了，这里补一个测这条分支）按 Auto 的备用 Flash；
+    消息上的钱数（每轮的额度）是算给用户的。"""
+    base = model_catalog.load()
+    c = base.model_copy(update={"free": [*base.free, Free(model="tokenhub:kimi-k3", name="Kimi K3", icon="moonshot", until=date(2027, 10, 21))]})
+    monkeypatch.setattr(costs, "_catalog", lambda: c)
     k31 = Metered(ref="dashscope:kimi-k3.1-pro").invoke("问")
     k3 = Metered(ref="tokenhub:kimi-k3").invoke("问")
     kimi = c.prices["moonshot:kimi-k3.1-pro"].regular.yuan(10_000, 8_000, 1_000)

@@ -199,17 +199,10 @@ fallback = "deepseek-flash"  # 选项 id；固定用 DeepSeek Flash（Sean 定�
 # TokenHub 的 deepseek-v4-flash-202605 是 V4 Flash 0731，比直连的旧，也不放。
 # 2026-11-08 百炼：qwen3.8-max-0902 只剩 3 万多、用完即停没开，不放。
 # 2026-11-09 百炼的 kimi-k3、deepseek-v4.1-flash-1017 报了免费额度用完，删了（Sean 定：百炼的试用额度用完了）；kimi-k3.1-pro 还没报，留着。
-
-# -- Auto 判为简单的用 --
-# 下面 TokenHub 的：2026-11-08 Sean 整理的接入点列表，每个 100 万 token；腾讯混元自己的（hy4、hy3）是选项，在同一个接入点上，开了后付费，不在这里
-[[free]]
-model = "tokenhub:kimi-k3"
-vision = true
-name = "Kimi K3"
-icon = "moonshot"
-until = 2027-10-21
+# 2026-12-12 TokenHub 的 kimi-k3 和 6 个 DeepSeek 接入点（3 个 Flash、3 个 V4 Pro）都在 2026-11-09 ~ 11-11 报了免费额度用完（见线上 free_used_up 表），删了；剩下的 9 个还没报，留着。
 
 # -- 选项的同一个模型（same_as） --
+# 下面 TokenHub 的：2026-11-08 Sean 整理的接入点列表，每个 100 万 token；腾讯混元自己的（hy4、hy3）是选项，在同一个接入点上，开了后付费，不在这里
 [[free]]
 model = "dashscope:kimi-k3.1-pro"
 until = 2027-02-02
@@ -219,39 +212,6 @@ same_as = "moonshot:kimi-k3.1-pro"
 model = "tokenhub:kimi-k3.1-pro-highspeed"  # TokenHub 只有 highspeed 版：同一个模型，出字快的那档
 until = 2027-11-08
 same_as = "moonshot:kimi-k3.1-pro"
-
-# DeepSeek：直连的 deepseek-flash 2026-10-17 起是 V4.1-Flash-1017，deepseek-v4-pro 是 2026-08-13 的正式版（DeepSeek 文档的更新记录）。
-# 下面写了版本的控制台上就是这两个版本；TokenHub 的 deepseek-v4.1-flash、deepseek-v4-pro 控制台没写版本，核对不了，按名字当同一个模型。
-# 2026-11-08 都实测过：关思考、强制调工具（结构化输出）、JSON 输出、思考强度
-[[free]]
-model = "tokenhub:deepseek/deepseek-flash"  # 控制台写的 DeepSeek-V4.1-Flash-1017
-until = 2027-10-21
-same_as = "deepseek:deepseek-flash"
-
-[[free]]
-model = "tokenhub:deepseek-v4.1-flash"
-until = 2027-10-21
-same_as = "deepseek:deepseek-flash"
-
-[[free]]
-model = "tokenhub:deepseek-v4.1-flash-1017"
-until = 2027-11-08
-same_as = "deepseek:deepseek-flash"
-
-[[free]]
-model = "tokenhub:deepseek-v4-pro-0813"  # 控制台写的 0813 正式版
-until = 2027-10-21
-same_as = "deepseek:deepseek-v4-pro"
-
-[[free]]
-model = "tokenhub:deepseek-v4-pro-202606"  # 控制台写的 0813 正式版（别名 deepseek/deepseek-v4-pro）
-until = 2027-10-21
-same_as = "deepseek:deepseek-v4-pro"
-
-[[free]]
-model = "tokenhub:deepseek-v4-pro"
-until = 2027-10-21
-same_as = "deepseek:deepseek-v4-pro"
 
 [[free]]
 model = "tokenhub:glm-5.3"
