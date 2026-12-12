@@ -26,8 +26,8 @@ from app.tools.skills import make_load_skill_tool
 from tests.auth_helpers import USER, bearer, guest_token
 from tests.research_helpers import events, last, new, say
 
-RUN_NAMES = ["data-visualization", "statistical-analysis", "validate-data"]
-NAMES = ["data-visualization", "poster-design", "statistical-analysis", "validate-data"]
+RUN_NAMES = ["data-visualization", "presentation-design", "statistical-analysis", "validate-data"]
+NAMES = ["data-visualization", "poster-design", "presentation-design", "statistical-analysis", "validate-data"]
 
 
 # ---- 读技能目录 ----
@@ -35,7 +35,7 @@ NAMES = ["data-visualization", "poster-design", "statistical-analysis", "validat
 
 def test_the_bundled_skills_load():
     got = {s.name: s for s in skills.catalog()}
-    assert list(got) == NAMES and [s.title for s in got.values()] == ["数据可视化", "海报设计", "统计分析", "分析核查"]
+    assert list(got) == NAMES and [s.title for s in got.values()] == ["数据可视化", "海报设计", "演示文稿", "统计分析", "分析核查"]
     assert [s.name for s in got.values() if s.needs_run] == RUN_NAMES
     assert all(s.needs_work for s in got.values())
     assert not got["poster-design"].needs_run and got["poster-design"].needs_work
@@ -46,11 +46,14 @@ def test_the_bundled_skills_load():
     # 海报技能：讲清 HTML 画布比例、对话图片引用、不编造事实和局部修改
     poster = got["poster-design"].body
     assert "images/<image_id>" in poster and "aspect-ratio" in poster and "edit_file" in poster
+    # 演示文稿技能：讲清 16:9 尺寸、沙箱中文字体和交稿前用 convert-doc + view_pages 自检
+    slides = got["presentation-design"].body
+    assert "13.333" in slides and "Noto Sans CJK SC" in slides and "view_pages" in slides
     # 样式表会把字体换掉（沙箱里中文成方框）：示例里换完样式接着把字体设回来；沙箱里没有窗口，不 show
     viz = got["data-visualization"].body
     after = viz[viz.index("plt.style.use("):][:400]
     assert "plt.rcParams['font.sans-serif'] = ['WenQuanYi Micro Hei', 'DejaVu Sans']" in after and ".show()" not in viz
-    assert skills.title_of("poster-design") == "海报设计"
+    assert skills.title_of("poster-design") == "海报设计" and skills.title_of("presentation-design") == "演示文稿"
     assert skills.title_of("validate-data") == "分析核查" and skills.title_of("nope") == "nope"
 
 
@@ -253,8 +256,8 @@ def test_work_task_loads_a_skill_and_shows_it_as_a_step(planner, client):
     live = [d["step"] for e, d in evs if e == "step" and d["step"]["kind"] == "skill"]
     assert [(s["pending"], s["text"]) for s in live] == [(True, "数据可视化"), (False, "数据可视化")]
     assert "Chart Selection Guide" not in str([d for e, d in evs if e in ("step", "state")])
-    # 排在工具列表最后：前面的工具定义不动，前缀缓存接得上；目录在系统提示词里
-    assert planner._model.sent[-1][-1] == history.SKILL_TOOL
+    # 排在定时任务后面（最后两个是读技能和看排出来的页面）：前面的工具定义不动，前缀缓存接得上；目录在系统提示词里
+    assert planner._model.sent[-1][-2:] == [history.SKILL_TOOL, history.PAGES_TOOL]
     assert all("[Skills]" in x and "\n- validate-data: " in x for x in planner._model.systems)
     # 后面的轮里再读：说明还在，只回一句；别的技能照常给
     again = last(events(say(client, tid, "用技能：data-visualization")), "state")["turns"][-1]

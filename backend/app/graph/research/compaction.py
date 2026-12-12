@@ -48,7 +48,7 @@ from app.tools.files import extra_chars
 log = logging.getLogger(__name__)
 
 RECALL_TOOL = "recall"
-CLEARED_TOOLS = ("search_web", "read_page", DOCS_TOOL, RECALL_TOOL, history.FILE_TOOL, history.SKILL_TOOL)  # 第一层换成说明的工具结果
+CLEARED_TOOLS = ("search_web", "read_page", DOCS_TOOL, RECALL_TOOL, history.FILE_TOOL, history.SKILL_TOOL, history.PAGES_TOOL)  # 第一层换成说明的工具结果
 FILE_TOKENS_PER_CHAR = 0.6  # 用户发的文件拼进去的字（消息里只有字数）按中文估，宁可早压
 PER_MESSAGE = 4  # 每条消息另算的 token（角色、分隔）
 SUMMARY_GUESS = 600  # 还没写出来时，一份短版按这么多 token 估
@@ -138,6 +138,8 @@ def _cleared(m: BaseMessage) -> BaseMessage:
         note = prompts.render("compact.file_cleared")
     elif m.name == history.SKILL_TOOL:  # 只回了一句“已经在了”的也换：它指的那份说明这时也压掉了
         note = prompts.render("compact.skill_cleared")
+    elif m.name == history.PAGES_TOOL:
+        note = prompts.render("compact.pages_cleared")
     elif m.name == "search_web" and (hits := search_hits(data)) is not None:
         found = [{"id": h.get("id"), "title": h.get("title") or "", "url": h.get("url") or ""} for h in hits if h.get("id")]
         note = prompts.render("compact.search_cleared", sources=json.dumps(found, ensure_ascii=False))

@@ -212,7 +212,8 @@ SSE 事件：
 - 文件表还是唯一的真相：每次跑之前把这段对话里用户发的文件的原件放进 `uploads/`（只读，超过 10 MB 的放不进去），跑完把 `outputs/` 里新增、改过的登记进文件表（一条命令最多 10 个）：PNG / JPEG / WebP（不超过 4 MB）传进 image-service，别的原件存数据卷、认得出类型的抽文字。工作目录里别的文件只是草稿，不登记。
 - 模型写的文件也放进去：每份最新的一版在 `uploads/documents/`（只读；名字是标题加扩展名，重名的后来的加“ (2)”，和标题对不上的在结果里告诉模型）。放过哪一版记在内存里（`Sandbox.placed`）：改了是新的一版、重放，光看大小认不出改没改；进程重启忘了，下一条命令之前全部重放一遍。文档（Markdown）放的是交出去的样子：来源 id 换成编号、文末列出来源（`sources.export_markdown`，和页面上下载的一样，两边要一起改）。转成 PDF / Word 用沙箱里的 `convert-doc`（排版固定，模型不写排版代码，见 agent-tools 的 `services/sandbox/README.md`“出文档”）。
 - 右栏的“下载成 PDF / Word”（`app/api/export.py`）不碰这段对话的工作区：每次用一个临时的工作区（`export-<文件编号>-<格式>`），放进去、跑 `convert-doc`、取回来、删掉，转出来的不登记进文件表。一版写好就不变，转过的留在内存里（32 MB 封顶，最久没用的先丢），同一版同时点两次只转一次。网关给沙箱的每日次数是所有人共用的，所以一个人一天真去转的最多 50 次（管理员不限，从内存里直接给的不算；在内存里数，重启清零）。来源从检查点里取，检查点一轮结束才写，所以写这一版的那一轮还没答完时不转（409）。命令的输出、文档的标题不进日志。
-- 右栏看 PPT 走的是同一条路（`Exporter.slides`）：原件放进临时工作区，`convert-doc` 用 LibreOffice 排成 PDF，页面取回去给浏览器自带的 PDF 查看器。次数、留在内存里的那份和文档导出共用；一个文件一行、内容不变，所以按文件编号留。python-pptx 只管把形状写进文件、不会排，图伸出页面、字压在图上要排出来才看得见；沙箱里没有微软雅黑这些字体，排的时候换成 Noto Sans CJK SC，换行的位置可能和 PowerPoint 里略有出入。比 10 MB 大的放不进沙箱，不排（页面看文字）。模型自己看不到排出来的页面（当前的模型看不了图），这个还没做。
+- 右栏看 PPT 走的是同一条路（`Exporter.slides`）：原件放进临时工作区，`convert-doc` 用 LibreOffice 排成 PDF，页面取回去给浏览器自带的 PDF 查看器。次数、留在内存里的那份和文档导出共用；一个文件一行、内容不变，所以按文件编号留。python-pptx 只管把形状写进文件、不会排，图伸出页面、字压在图上要排出来才看得见；沙箱里没有微软雅黑这些字体，排的时候换成 Noto Sans CJK SC，换行的位置可能和 PowerPoint 里略有出入。比 10 MB 大的放不进沙箱，不排（页面看文字）。
+- 模型自己检查排出来的页面用 `view_pages`（`app/tools/pages.py`，和 `run_command` 一样按 `agent.can_run` 给主 agent，看得见图和看不见图的模型都给）：给沙箱里的 `.pdf`（跑命令时顺手 `convert-doc outputs/汇报.pptx preview.pdf` 就不多起一次容器）直接取回来，给 `.pptx` 就先在工作区里转一份临时 PDF、取完删掉；后端用 `pypdfium2` + `Pillow` 把指定的页（一次最多 8 页；单页高清 1280 px，多页两列带页码和细边框）画成一张 PNG，交给 `[roles]` 的 `vision` 检查压字、越界、缺字或回答问题，不把截图塞进检查点。按 `[tools].view_pages` 计价，失败不收钱；压缩第一层换成一句说明。
 - 沙箱里装了什么写在工具说明里（`prompts/tools_sandbox.toml`），和 agent-tools 的 `services/sandbox/runtime/requirements.in` 对着写，那边改了这里跟着改。命令产出的 `.html`（比如 plotly 的 `write_html`）类型登记的是代码，页面按后缀认，在右栏先当网页看、能切到源码（`workspace-files.jsx` 的 `SentPanel`，和模型写的网页一样关在 iframe 的 sandbox 里）；用户发的 `.html` 也一样。
 - 一轮里同一个路径只留最后一版（图画得不对重画的，前面那张删掉）；重新回答删掉那一轮的产出；删对话连工作区一起删。
 - 工作区没了（服务 7 天没用就整个删掉、写满了删掉重来）以后的下一条命令之前，以前产出的文件照文件表放回 `outputs/` 原来的路径（`restore_outputs`）：每个路径放最后登记的那个，图从 image-service 取；超过 10 MB 的放不回去，一共最多放 256 MB（新的先放）。只在服务说没有这个工作区时放，工作区还在就不看缺了谁（模型自己删掉的不该又冒出来，已经在的不覆盖）。放回去的不算那条命令的产出，不会再登记一遍。放到一半断了的记在内存里（`Sandbox.unrestored`），下一条命令之前接着放。命令自己写的脚本、草稿不登记，没了就没了。
@@ -274,7 +275,7 @@ SSE 事件：
 
 - 一个技能一个目录：`app/skills/<名字>/SKILL.md`，开头的 YAML 写 `name`（和目录同名）、`description`（做什么、什么时候用），后面是给模型看的说明（英文）。灵稿自己用的两项在 `metadata` 里：`title` 是页面上的中文名，`requires` 写什么对话才给（`work` 是工作任务里给；`run_command` 是要能跑命令才用得上）。后端启动时全部读一遍、记在内存里，格式不对启动就报错；加、改技能以后重启后端。现有技能的来源和改动见 `app/skills/README.md`。
 - 给模型分两层。目录（每个技能的 `name` 和 `description`）是系统提示词里的一段（`prompts/agent.toml` 的 `[agent].skills`，排在讲用户发的文件那一段后面），每次调模型都带着；正文等模型调 `load_skill(name)` 才给，作为工具结果留在对话里。读不读、读哪个由模型看目录判断，代码不按关键词、文件类型去配。
-- 哪些对话给（`agent.skills_offered`）：`requires: work` 的技能（`poster-design`）在工作任务里给；`requires: run_command` 的三个数据分析技能只在能跑命令的对话里给（`agent.can_run`：工作任务、配了沙箱、登录用户）。普通对话（Chat）的系统提示词里没有这一段，`load_skill` 也从请求里拿掉（`ModelSelect`）；模型硬调了也不给。
+- 哪些对话给（`agent.skills_offered`）：`requires: work` 的技能（`poster-design`）在工作任务里给；`requires: run_command` 的四个技能（`presentation-design` 和三个数据分析技能）只在能跑命令的对话里给（`agent.can_run`：工作任务、配了沙箱、登录用户）。普通对话（Chat）的系统提示词里没有这一段，`load_skill` 也从请求里拿掉（`ModelSelect`）；模型硬调了也不给。
 - `load_skill`：名字对不上的回一句“没有这个技能”和能用的名字；正文还原样留在发给模型的那份里的，再读只回一句“已经在了”（`history.skill_loaded`、`compaction.uncompacted`）。不跑东西、不产生来源、不收钱，只给主 agent，排在工具列表最后（前面的工具定义不动）。
 - 上下文压缩第一层把之前几轮读技能的结果换成一句说明（`prompts/compaction.toml` 的 `skill_cleared`），换掉以后可以再读。
 - 页面：`turns` 的工具步骤里 `kind` 是 `skill`，`text` 是技能的中文名；没读成的 `ok` 是 false，`message` 是“没有这个技能”。
@@ -383,7 +384,7 @@ uv run python -m app.cli --fake dream          # 马上整理一次长期记忆
     - WeatherMiddleware、TravelMiddleware、MapsMiddleware、WebToolsMiddleware、DocsMiddleware、ImageMiddleware：各个工具的结果整理（见下面的 `app/tools/`）；
     - InvalidToolCallRetryMiddleware：无效工具调用让模型重发；
     - ModelCallCapMiddleware：一轮最多调 20 次模型，最后一次不许调工具；
-    - ModelSelect：每次调模型换上这一轮的模型，拼进用户发的文件和图，去掉用不上的工具（`view_image`、`search_knowledge`、`ask_user`、`run_command`、`load_skill`），出问题换备用；
+    - ModelSelect：每次调模型换上这一轮的模型，拼进用户发的文件和图，去掉用不上的工具（`view_image`、`search_knowledge`、`ask_user`、`run_command`、`view_pages`、`load_skill`），出问题换备用；
     - InterruptedRetryMiddleware：生成到一半断了再调一次。
   - `subagent.py`：`task` 工具和子 agent。每轮最多派 5 个，同一个对话同时最多跑 3 个；每个最多调 12 次模型。
   - `compaction.py`：上下文压缩和 `recall` 工具。
@@ -402,7 +403,7 @@ uv run python -m app.cli --fake dream          # 马上整理一次长期记忆
 - `app/skills/`：技能。一个子目录一份 `SKILL.md`；`__init__.py` 读目录、查格式（见上面的“技能”）。
 - `app/tools/`：
   - `gateway.py`：agent-tools 网关客户端（传图、按编号取图、删图，沙箱的放文件、取文件、跑命令），和网关出错时的几种异常。
-  - `run_command.py`：在沙箱里跑命令，`run_command`。
+  - `run_command.py`：在沙箱里跑命令，`run_command`。`pages.py`：看沙箱里排出来的页面，`view_pages`。
   - `schedule.py`：定时任务的四个工具，和定时任务触发的一轮发给模型时前面加的说明。
   - `skills.py`：读技能，`load_skill`。
   - `files.py`：用户发的文件怎么给模型，`read_file`。`write_file.py`：`create_file`、`edit_file`。`vision.py`：用户发的图怎么给模型，`view_image`。`knowledge.py`：`search_knowledge`。
@@ -428,7 +429,7 @@ uv run python -m app.cli --fake dream          # 马上整理一次长期记忆
     - `test_research_subagent.py`：子 agent。
     - `test_compaction.py`（含超长压了再发）、`test_memory.py`。
     - 工具：`test_images.py`（画图）、`test_weather.py`、`test_web_tools.py`（搜索、读页）、`test_maps.py`、`test_travel.py`（航班火车、行程）、`test_docs.py`（查文档）、`test_gateway_tools.py`（网关客户端）。
-    - `test_vision.py`：用户发的图怎么给模型、`view_image`。`test_files.py`：用户发的文件、`read_file`。`test_artifacts.py`：模型写的文件。`test_run_command.py`：跑命令。`test_skills.py`：技能。`test_export.py`：右栏的下载成 PDF / Word、PPT 排成 PDF。`test_knowledge.py`：资料库。`test_scheduled.py`：定时任务。
+    - `test_vision.py`：用户发的图怎么给模型、`view_image`。`test_files.py`：用户发的文件、`read_file`。`test_artifacts.py`：模型写的文件。`test_run_command.py`：跑命令。`test_view_pages.py`：看排出来的页面。`test_skills.py`：技能。`test_export.py`：右栏的下载成 PDF / Word、PPT 排成 PDF。`test_knowledge.py`：资料库。`test_scheduled.py`：定时任务。
     - `test_model_options.py`：选模型、思考开关。`test_auto_routing.py`：Auto、免费额度、换备用。
     - `test_costs.py`：成本记账。`test_quota.py`：额度。`test_identity.py`：身份、对话和记忆按人分、游客并进账号。
     - `test_run_records.py`：运行记录、没配库启动报错。
