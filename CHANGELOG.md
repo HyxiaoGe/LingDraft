@@ -13,6 +13,7 @@
 
 ### 工程
 
+- 清理 `models.toml` 里已用完免费额度的 7 个 TokenHub 接入点（`kimi-k3` 与 6 个 DeepSeek 接入点），避免无库跑评测时逐个撞完 402 再回退直连。（[#182](https://github.com/HyxiaoGe/LingDraft/pull/182)）
 - `models.toml` 补上 2027 年国务院法定节假日安排（`holidays_through` 更新到 `2027-12-31`），DeepSeek 峰谷计费跨年后照常识别节假日闲时价。（[#181](https://github.com/HyxiaoGe/LingDraft/pull/181)）
 
 ## 2026.12.05

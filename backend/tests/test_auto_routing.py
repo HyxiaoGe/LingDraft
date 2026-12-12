@@ -72,20 +72,23 @@ def _model_events(events: list[dict]) -> list[str]:
 
 
 def test_models_toml_free_pool_and_roles():
-    """仓库里那份：给 Auto 的（没有 same_as 的）只有 TokenHub 的 K3（百炼的 2026-11-09 用完删了）；DeepSeek 的都是直连的同一个模型（same_as），
-    写了版本的 Pro 排在没写的前面；备用是 Flash（游客也能用）；判断难易、推荐问题都用 Flash。
-    页面上的名字：same_as 的不写就是那个选项的名字、图标。"""
+    """仓库里那份：给 Auto 单独用的（没有 same_as 的）和 DeepSeek 的 TokenHub 免费额度都用完删了（2026-11-09、12-12），
+    Auto 判为简单的直接落到备用 Flash（游客也能用），Pro / Flash 直连；还在的都是有 same_as 的（Kimi 两份百炼先到期先用，加上 GLM / MiniMax / MiMo）。
+    判断难易、推荐问题都用 Flash；页面上的名字：same_as 的不写就是那个选项的名字、图标。"""
     c = model_catalog.load()
     by_until = sorted(c.free, key=lambda f: f.until)
-    assert [f.model for f in by_until if not f.same_as] == [TK_K3]
-    assert [f.model for f in by_until if f.same_as == FLASH] == [TK_FLASH, TK_V41, TK_V41_1017]
-    assert [f.model for f in by_until if f.same_as == PRO] == [TK_PRO_0813, TK_PRO_202606, TK_PRO]
+    assert [f.model for f in by_until if not f.same_as] == []
+    assert [f.model for f in by_until if f.same_as in (FLASH, PRO)] == []
+    assert [f.model for f in by_until if f.same_as == "moonshot:kimi-k3.1-pro"] == [K31, TK_K31]
+    assert c.pick(True, False, _always, NOW) == FLASH
+    assert c.plan("deepseek-v4-pro", None, _always, now=NOW).agent.ref == PRO
     assert c.fallback().model == FLASH and c.fallback().allows("guest")
     assert c.roles["route"].model == FLASH and c.roles["suggest"].model == FLASH
     names = c.names()
-    assert set(names) == {f.model for f in c.free} and names[TK_K3] == {"name": "Kimi K3", "icon": "moonshot"}
-    assert names[TK_PRO] == {"name": c.option("deepseek-v4-pro").name, "icon": "deepseek"} and names[K31]["icon"] == "moonshot"
-    assert names[TK_FLASH] == {"name": c.option("deepseek-flash").name, "icon": "deepseek"}
+    assert set(names) == {f.model for f in c.free}
+    assert names[K31] == {"name": c.option("kimi-k3-1-pro").name, "icon": "moonshot"}
+    assert names[TK_K31] == {"name": c.option("kimi-k3-1-pro").name, "icon": "moonshot"}
+    assert names["tokenhub:glm-5.3"] == {"name": c.option("glm-5-3").name, "icon": "zhipuai"}
 
 
 def test_catalog_rejects_free_pool_mistakes():
@@ -645,9 +648,23 @@ def test_tokenhub_quota_errors_are_free_tier_used_up(breaker):
 
 
 def test_tokenhub_same_model_goes_free_first_and_auto_simple_skips_it():
-    """仓库里那份（按 11-08 看）：选了 Pro、Auto 判为复杂的，主 agent 先走 TokenHub 上的 Pro，pick 记直连的；子 agent 先走 TokenHub 上的 Flash；
+    """按 11-08 的池子（K3 + DeepSeek 6 个接入点后来用完从 models.toml 删了，这里补回来测多接入点顺序）：
+    选了 Pro、Auto 判为复杂的，主 agent 先走 TokenHub 上的 Pro，pick 记直连的；子 agent 先走 TokenHub 上的 Flash；
     Kimi 有两份免费的，百炼的先到期先用；Auto 判为简单的不挑 same_as 的。"""
-    c = model_catalog.load()
+    from datetime import date
+
+    base = model_catalog.load()
+    oct21, nov08 = date(2027, 10, 21), date(2027, 11, 8)
+    pruned = [
+        Free(model=TK_K3, vision=True, name="Kimi K3", icon="moonshot", until=oct21),
+        Free(model=TK_FLASH, until=oct21, same_as=FLASH),
+        Free(model=TK_V41, until=oct21, same_as=FLASH),
+        Free(model=TK_V41_1017, until=nov08, same_as=FLASH),
+        Free(model=TK_PRO_0813, until=oct21, same_as=PRO),
+        Free(model=TK_PRO_202606, until=oct21, same_as=PRO),
+        Free(model=TK_PRO, until=oct21, same_as=PRO),
+    ]
+    c = base.model_copy(update={"free": [*base.free, *pruned]})
     for option in ("deepseek-v4-pro", AUTO):
         plan = c.plan(option, None, _always, pick=PRO if option == AUTO else None, now=NOW)
         assert plan.agent.ref == TK_PRO_0813 and plan.pick == PRO and plan.subagent == ModelUse(ref=TK_FLASH, thinking=True, effort="high")
@@ -669,8 +686,7 @@ def test_tokenhub_same_model_goes_free_first_and_auto_simple_skips_it():
 def _pro_planner(**kw) -> FakeResearchPlanner:
     """百炼的三个 + TokenHub 上的 Pro（选项 Pro 的 same_as）。"""
     c = _catalog()
-    tk = next(f for f in model_catalog.load().free if f.model == TK_PRO)
-    tk = tk.model_copy(update={"until": datetime.now(CHINA_TZ).date() + timedelta(days=300)})
+    tk = Free(model=TK_PRO, until=datetime.now(CHINA_TZ).date() + timedelta(days=300), same_as=PRO)
     return FakeResearchPlanner(catalog=c.model_copy(update={"free": [*c.free, tk]}), **kw)
 
 
@@ -725,8 +741,11 @@ def _flash_catalog() -> Catalog:
     """_catalog 的，再加 Flash 的两个免费额度（deepseek/deepseek-flash 先到期先用）和 TokenHub 上的 Pro，到期日也改成往后数。"""
     c = _catalog()
     today = datetime.now(CHINA_TZ).date()
-    real = {f.model: f for f in model_catalog.load().free}
-    extra = [real[ref].model_copy(update={"until": today + timedelta(days=d)}) for ref, d in ((TK_FLASH, 100), (TK_V41_1017, 200), (TK_PRO, 300))]
+    extra = [
+        Free(model=TK_FLASH, until=today + timedelta(days=100), same_as=FLASH),
+        Free(model=TK_V41_1017, until=today + timedelta(days=200), same_as=FLASH),
+        Free(model=TK_PRO, until=today + timedelta(days=300), same_as=PRO),
+    ]
     return c.model_copy(update={"free": [*c.free, *extra]})
 
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import openai
@@ -14,7 +14,8 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage, messag
 from langchain_core.tools import ToolException
 from pydantic import Field
 
-from app import aio, config
+from app import aio, config, model_catalog
+from app.model_catalog import CHINA_TZ, Free
 from app.graph.research import compaction as cp
 from app.graph.research import history
 from app.graph.research.agent import system_prompt
@@ -479,7 +480,10 @@ class Overflowing(Recording):
 
 
 def overflowing() -> tuple[FakeResearchPlanner, Overflowing]:
-    p = FakeResearchPlanner(page_repeat=60)
+    """带上免费的 Pro（same_as 直连 Pro，到期日往后推，不跟 models.toml 里用没用完走）：测免费超长先换直连、直连也超长才压、再发从免费的重新来。"""
+    base = model_catalog.load()
+    free_pro = Free(model="tokenhub:deepseek-v4-pro", until=datetime.now(CHINA_TZ).date() + timedelta(days=300), same_as="deepseek:deepseek-v4-pro")
+    p = FakeResearchPlanner(page_repeat=60, catalog=base.model_copy(update={"free": [*base.free, free_pro]}))
     p._model = Overflowing()
     return p, p._model
 
