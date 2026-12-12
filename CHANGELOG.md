@@ -4,6 +4,30 @@
 
 从 2026-11-13 这一批开始记；更早的改动见[合并过的 PR](https://github.com/HyxiaoGe/LingDraft/pulls?q=is%3Apr+is%3Amerged)。
 
+## 2026.12.12
+
+### 新增
+
+- **「海报设计」技能与 HTML 对话图片预览，退役旧海报页面。** 工作任务里新增「海报设计」技能（无需沙箱即可使用）：带文案、优惠、日程的海报默认写成自适应比例的 HTML 版式在右栏实时预览和局部改稿，纯视觉画面直接走画图；右栏预览网页时支持用 `images/<图片编号>` 直接引用这段对话里用户发的图或 `generate_image` 画的配图。早先单独手写的 `#poster` 海报图、旧接口和 Playwright / SQLite 依赖一并下线。（[#180](https://github.com/HyxiaoGe/LingDraft/pull/180)）
+- **「演示文稿」技能与版面视觉自检（`view_pages`）。** 能跑命令的工作任务里新增「演示文稿」技能（16:9 宽屏坐标、沙箱中文字体、结论式标题和版面密度规范），并新增 `view_pages` 工具：把沙箱里排出来的 PDF（或 PPT 经 LibreOffice 转出的 PDF）按页渲染成带边框的页面图交给看图模型检查压字、越界、缺字或对比度问题，发现版面瑕疵先改好脚本重出再交稿。（[#181](https://github.com/HyxiaoGe/LingDraft/pull/181)）
+
+### 工程
+
+- `models.toml` 补上 2027 年国务院法定节假日安排（`holidays_through` 更新到 `2027-12-31`），DeepSeek 峰谷计费跨年后照常识别节假日闲时价。（[#181](https://github.com/HyxiaoGe/LingDraft/pull/181)）
+
+## 2026.12.05
+
+### 新增
+
+- **语音输入。** 输入框旁边加麦克风，说完整段话经豆包流式语音识别 2.0 转成文字放进输入框，游客也能用；一次最长约 60 秒，音频不入库。（[#174](https://github.com/HyxiaoGe/LingDraft/pull/174)）
+- **语音朗读与缓存。** 登录用户的回答下面加“朗读”，自动跳过代码块、表格和公式，按句子切段经豆包语音合成 2.0 念出来（[#175](https://github.com/HyxiaoGe/LingDraft/pull/175)）；念过的段存在服务器数据卷里，同样的字和音色再念不再找豆包计费，页面里再加一层内存缓存（[#177](https://github.com/HyxiaoGe/LingDraft/pull/177)）。
+
+### 工程
+
+- **数据库迁移。** 以前散在八个文件里的建表语句收拢成带版本号的 SQL 基线 `0001_baseline.sql`，起服务时按序执行并记在 `schema_migrations`（校验文件哈希，中间出错整批回滚）。（[#179](https://github.com/HyxiaoGe/LingDraft/pull/179)）
+- **公开仓库补齐。** 根目录补上 MIT 许可证，整理 README 徽章、链接和外部引用。（[#178](https://github.com/HyxiaoGe/LingDraft/pull/178)）
+- GitHub Actions 升到 Node 24 版本，去掉 Node 20 弃用警告。（[#176](https://github.com/HyxiaoGe/LingDraft/pull/176)）
+
 ## 2026.11.14
 
 ### 新增

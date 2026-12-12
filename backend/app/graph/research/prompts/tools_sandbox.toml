@@ -29,6 +29,7 @@ The sandbox:
 - Files the user attached in this conversation are in uploads/ under their original file names, read-only. The text of an attached file shown in the conversation may be shortened or cut off; the copy in uploads/ is the complete original, so compute from it.
 - Files you wrote in this conversation with create_file or edit_file are in uploads/documents/, read-only and always the latest version, named after their titles: a document titled 上海三日游攻略 is uploads/documents/上海三日游攻略.md, and a web page ends in .html. In the copy of a document, the source ids are already replaced by numbered references with the list of sources at the end.
 - To give the user a document as a PDF or Word file, run convert-doc, for example `convert-doc uploads/documents/上海三日游攻略.md outputs/上海三日游攻略.pdf` (end the output in .docx for Word). It lays out Markdown with a fixed style and handles headings, tables, code, formulas, images, and Chinese text; it also turns an .html file into a PDF, and a .pptx file into a PDF with one slide per page. Use it instead of writing conversion code yourself.
+- When you build a presentation (.pptx) or laid-out PDF, render it to a temporary PDF outside outputs/ (for example `python build_slides.py && convert-doc outputs/deck.pptx preview.pdf`) and inspect the rendered pages with view_pages before finishing, so you can catch and fix overlapping text, clipped elements, or missing characters.
 - Save what the user should receive (charts, result tables, converted files) in outputs/. Files created or changed there are shown to the user automatically next to your reply: images as pictures captioned with their file names, other files as cards they can open or download. Give them names the user will understand. Keep scripts, drafts, and intermediate files outside outputs/.
 - Files in /workspace stay between commands in this conversation, but every command starts a new process: variables and imports are gone. For more than a one-liner, write a script to a file (for example with a heredoc) and run it; to fix a mistake, edit the script and run it again.
 - A command is stopped after {{ default_timeout }} seconds unless you set timeout_seconds (at most {{ max_timeout }}). Output beyond {{ output_chars }} characters is cut in the middle, so print summaries, not whole tables.
@@ -73,3 +74,37 @@ busy = """The sandbox is busy and could not run the command right now. Try the s
 unavailable = """Running commands is not available right now, so the command was not run. Do not retry. Tell the user plainly that you could not run it, and do not present any result as if it had been computed."""
 limit = """Today's limit for running commands has been reached, so the command was not run. Do not retry. Tell the user plainly, and do not present any result as if it had been computed."""
 reset = """The command was not run: the sandbox workspace was full or damaged and has been reset. Scripts and other working files from earlier commands in this conversation are gone; the user's attached files and the output files already shown to the user will be put back in uploads/ and outputs/ automatically. Run what you need again."""
+
+[tools.view_pages]
+# 看沙箱里排出来的页面（app.tools.pages）：PPT 或 PDF 按页画成带边框的图，由 [roles] 的 vision 检查压字、越界、缺字或回答问题。
+description = """Visually inspect rendered pages of a .pdf or .pptx file in the sandbox workspace. Use this after building or editing a PowerPoint presentation (.pptx) or a laid-out PDF—or when examining visual layout in an attached .pptx/.pdf—to check how the slides or pages actually look when rendered: overlapping text and shapes, content clipped or bleeding past slide edges, empty boxes from missing fonts, low-contrast text, or distorted charts.
+
+Tip: When generating a .pptx with run_command, convert it to a scratch PDF outside outputs/ in the same command (for example `python build_slides.py && convert-doc outputs/deck.pptx preview.pdf`) and pass `preview.pdf` here to avoid launching an extra container. Up to {{ max_pages }} pages are shown per call; pass `pages` (such as "9-16" or a single page "3" for a closer high-resolution look) to inspect more."""
+path = "Path of a .pdf or .pptx file inside /workspace, such as 'preview.pdf', 'outputs/report.pptx', or 'uploads/slides.pptx'."
+pages = "1-based page or slide numbers to inspect, such as '1-8', '3', or '2,5,7'. Defaults to the first {{ max_pages }} pages; at most {{ max_pages }} pages per call."
+question = "What to inspect or answer from the rendered pages. Leave empty for a thorough layout and legibility check of every shown page."
+default_question = """Check every shown page or slide carefully for visual and layout defects:
+1. Overlapping elements: text colliding with titles, cards, charts, tables, icons, or footers.
+2. Overflow or clipping: text, shapes, or charts touching or cut off at the page border (each page is framed by a thin gray border).
+3. Garbled or missing glyphs: empty boxes (□), broken CJK text, or unreadably tiny labels.
+4. Visual balance & contrast: unreadable low-contrast text on backgrounds, stretched images, or awkwardly empty/crowded regions.
+Report findings by page number. If a page looks clean and well-balanced, say so briefly; if anything is wrong, describe the exact element and position so it can be fixed."""
+viewer_question = """You are inspecting rendered page image(s) from "{{ name }}" (showing page(s) {{ shown }} of {{ total }}; each page is labeled "Page N / {{ total }}" above its thin gray frame border).
+
+{{ question }}"""
+result = """Visual inspection of {{ path }} (pages {{ shown }} of {{ total }}){% if cut %} — only the first {{ max_pages }} requested pages were shown; call view_pages with pages="..." to inspect remaining pages{% endif %}:
+
+{{ report }}"""
+unsupported = """view_pages only accepts a relative .pdf or .pptx path inside /workspace (got {{ path }}). To inspect another format, convert it to PDF with convert-doc first."""
+not_found = """No file exists at {{ path }} in the sandbox workspace. Check the file path or generate the file first."""
+too_big = """{{ path }} is larger than {{ max_mb }} MB and cannot be inspected."""
+bad_pages = """Invalid pages specification. Use 1-based page numbers or ranges such as "1-8", "3", or "2,5,7"."""
+out_of_range = """The requested page numbers are out of range: this file has {{ total }} page{{ "s" if total != 1 else "" }}."""
+bad_file = """The PDF could not be opened or has no pages."""
+convert_failed = """Could not lay out {{ path }} to PDF for inspection. Check that the .pptx file is valid."""
+timeout = """Laying out {{ path }} to PDF timed out. Try a smaller file or convert it with run_command first."""
+busy = """The sandbox is busy right now. Try view_pages once more in a moment."""
+unavailable = """Visual page inspection is not available right now. Do not claim that the rendered layout was visually verified."""
+limit = """Today's sandbox limit has been reached, so the .pptx could not be laid out for inspection."""
+reset = """The sandbox workspace was full or damaged and has been reset. Re-create your working files and try again."""
+failed = """The page viewer service had a temporary problem inspecting these pages. You may try once more; if it fails again, proceed without claiming visual verification."""

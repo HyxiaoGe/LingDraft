@@ -775,7 +775,7 @@ class ModelSelect(AgentMiddleware):
         if not asking(request.state):
             tools = [t for t in tools if getattr(t, "name", None) != history.ASK_TOOL]
         if not can_run(request.state, request.runtime):
-            tools = [t for t in tools if getattr(t, "name", None) != history.RUN_TOOL]
+            tools = [t for t in tools if getattr(t, "name", None) not in (history.RUN_TOOL, history.PAGES_TOOL)]
         if not can_schedule(request.runtime):
             tools = [t for t in tools if getattr(t, "name", None) not in history.TASK_TOOLS]
         libs = request.state.get("kb_libraries") or []  # 资料库：第一轮时有文件才给，说明里列着那时的资料库和文件（见 app.tools.knowledge）
@@ -885,6 +885,7 @@ def build_agent(planner, checkpointer: BaseCheckpointSaver, memory: MemoryBook |
     from app.tools.knowledge import make_search_knowledge_tool
     from app.tools.location import LocationMiddleware
     from app.tools.maps_mcp import MapsMiddleware
+    from app.tools.pages import make_view_pages_tool
     from app.tools.run_command import make_run_command_tool
     from app.tools.schedule import make_schedule_tools
     from app.tools.skills import make_load_skill_tool
@@ -900,8 +901,10 @@ def build_agent(planner, checkpointer: BaseCheckpointSaver, memory: MemoryBook |
     # 跑命令（run_command）也一直在、只给主 agent，不是工作任务、游客的调模型时去掉（见 can_run）
     # 定时任务的四个（见 app.tools.schedule）排在最后（前面的顺序不动，前缀缓存接得上），只给主 agent，游客的调模型时去掉（见 can_schedule）
     # 读技能（load_skill，见 app.tools.skills）排在定时任务后面，也是为了前面的顺序不动；只给主 agent，没有技能可用的对话调模型时去掉（见 skills_offered）
+    # 看排出来的页面（view_pages，见 app.tools.pages）排在最后，和 run_command 一样按 can_run 给主 agent
     tools = [*planner.tools(), make_task_tool(planner), make_recall_tool(), itinerary_tool(), make_view_image_tool(planner), make_read_file_tool(),
-             make_search_knowledge_tool(), *make_write_tools(), make_ask_tool(), make_run_command_tool(), *make_schedule_tools(), make_load_skill_tool()]
+             make_search_knowledge_tool(), *make_write_tools(), make_ask_tool(), make_run_command_tool(), *make_schedule_tools(),
+             make_load_skill_tool(), make_view_pages_tool(planner)]
     return create_agent(
         model=planner.chat_model(planner.catalog.plan(None, None, planner.usable).agent),  # 只是占位：每次调模型由 ModelSelect 换上这一轮的
         tools=tools,

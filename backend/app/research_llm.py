@@ -52,8 +52,8 @@ from app.tools.location import GEO_META_KEY
 from app.tools.maps_mcp import PLACE_TOOL, ROUTE_TOOL, MapsTool
 from app.tools.research_tools import TIME_TOOL, make_research_tools
 from app.tools.vision import ImageUris, view_prompt
-from app.graph.research.history import (ASK_TOOL, CREATE_TASK_TOOL, CREATE_TOOL, DELETE_TASK_TOOL, EDIT_TOOL, FILE_TOOL, LIST_TASKS_TOOL, RUN_TOOL,
-                                        SKILL_TOOL, TASK_TOOLS, UPDATE_TASK_TOOL, VIEW_TOOL, WRITE_TOOLS)
+from app.graph.research.history import (ASK_TOOL, CREATE_TASK_TOOL, CREATE_TOOL, DELETE_TASK_TOOL, EDIT_TOOL, FILE_TOOL, LIST_TASKS_TOOL,
+                                        PAGES_TOOL, RUN_TOOL, SKILL_TOOL, TASK_TOOLS, UPDATE_TASK_TOOL, VIEW_TOOL, WRITE_TOOLS)
 from app.tools.weather_mcp import WEATHER_TOOL, WeatherTool
 from app.tools.web_mcp import READ_TOOL, SEARCH_TOOL, WebTool
 
@@ -1064,6 +1064,37 @@ class FakeImageService:
 FAKE_RUN_SLOW_S = 3.0
 
 
+def _fake_pdf(pages: int = 1) -> bytes:
+    """用 pypdfium2 造一份真能打开、能按页渲染的空白 PDF（960x540 宽屏比例）。"""
+    import pypdfium2 as pdfium
+
+    doc = pdfium.PdfDocument.new()
+    try:
+        for _ in range(max(1, pages)):
+            p = doc.new_page(960, 540)
+            p.close()
+        buf = io.BytesIO()
+        doc.save(buf)
+        return buf.getvalue()
+    finally:
+        doc.close()
+
+
+def _pptx_slides(data: bytes) -> int | None:
+    """认是不是合法的 pptx zip，是的话回幻灯片张数（至少 1），不是回 None。"""
+    import zipfile
+
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            names = z.namelist()
+    except zipfile.BadZipFile:
+        return None
+    if "ppt/presentation.xml" not in names:
+        return None
+    n = sum(1 for name in names if name.startswith("ppt/slides/slide") and name.endswith(".xml"))
+    return max(1, n)
+
+
 class FakeSandbox:
     """进程内的假沙箱（照 agent-tools 的 sandbox-service 经网关的接口：/sandbox/v1/workspaces/{工作区}…）。离线模式、测试用。
     不真的跑命令，按行认几个假指令，别的行当没输出的普通命令：
@@ -1152,12 +1183,23 @@ class FakeSandbox:
                     path, _, size = rest.partition(" ")
                     files[path] = b"x" * int(size)
                     wrote.add(path)
+                elif word == "pdf":
+                    path, _, count = rest.strip().partition(" ")
+                    files[path] = _fake_pdf(int(count or 1))
+                    wrote.add(path)
                 elif word == "convert-doc":
                     src, dst = shlex.split(rest)[:2]
                     if src not in files:
                         err, code = f"convert-doc: {src} does not exist\n", 1
                         break
-                    files[dst] = (b"%PDF-1.7\n" if dst.endswith(".pdf") else b"PK\x03\x04") + files[src]
+                    if dst == ".lingdraft_view_pages.pdf":
+                        slides = _pptx_slides(files[src])
+                        if slides is None:
+                            err, code = f"convert-doc: {src} is not a valid presentation\n", 1
+                            break
+                        files[dst] = _fake_pdf(slides)
+                    else:
+                        files[dst] = (b"%PDF-1.7\n" if dst.endswith(".pdf") else b"PK\x03\x04") + files[src]
                     wrote.add(dst)
                     out.append(f"Wrote {dst} (1 page, 1 KB).")
                 elif word == "rm":
@@ -1295,6 +1337,8 @@ class FakeToolModel(BaseChatModel):
             return self._knowledge(text, turn, call, KB_TOOL in self.bound)
         if m := re.search(r"用技能[：:]\s*([\w-]+)", text):
             return self._skill(m.group(1), turn, call, SKILL_TOOL in self.bound)
+        if m := re.search(r"看版面[：:]\s*(\S+)(?:[ \t]+([^\n]+))?", text):
+            return self._pages(m.group(1), (m.group(2) or "").strip() or None, turn, call, PAGES_TOOL in self.bound)
         if m := re.search(r"(跑命令|跑两次|一起跑)[：:](.+)", text, re.S):
             return self._run(m.group(1), m.group(2).replace("；", "\n"), turn, n, RUN_TOOL in self.bound)
         if "文件里" in text:
@@ -1490,6 +1534,18 @@ class FakeToolModel(BaseChatModel):
         if done.status == "error":
             return f"技能没读成：{str(done.content)[:80]}", []
         return f"技能读到了：{str(done.content)[:60]}", []
+
+    @staticmethod
+    def _pages(path: str, pages: str | None, turn: list[BaseMessage], call, usable: bool) -> tuple[str, list[dict]]:
+        """看版面：调 view_pages 检查指定文件（可带页码），回工具结果的开头；没看成、没有这个工具的照说。"""
+        if not usable:
+            return "没有检查版面的工具。", []
+        done = next((m for m in reversed(turn) if isinstance(m, ToolMessage) and m.name == PAGES_TOOL), None)
+        if done is None:
+            return call(PAGES_TOOL, path=path, **({"pages": pages} if pages else {}))
+        if done.status == "error":
+            return f"版面没看成：{str(done.content)[:100]}", []
+        return f"版面看了：{str(done.content)[:240]}", []
 
     @staticmethod
     def _run(how: str, command: str, turn: list[BaseMessage], n: str, usable: bool) -> tuple[str, list[dict]]:

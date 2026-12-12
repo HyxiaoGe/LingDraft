@@ -61,6 +61,10 @@ def test_rate_follows_promo_peak_and_tiers():
     assert c.rate(PRO, datetime.fromisoformat("2026-11-06T02:00:00+00:00"), 1)[0] == "regular"  # 按北京时间：UTC 2 点是北京 10 点
     holiday = c.model_copy(update={"peak": c.peak.model_copy(update={"holidays": [FRI_10.date()]})})
     assert holiday.rate(PRO, FRI_10, 1)[0] == "off_peak"  # 法定节假日的工作日全天空闲
+    # 2027 年法定节假日的工作日（元旦周五、除夕周五、端午周三、中秋周三、国庆周五）都按闲时算，节后普通工作日恢复高峰
+    for day in ("2027-01-01", "2027-02-05", "2027-05-03", "2027-06-09", "2027-09-15", "2027-10-01"):
+        assert c.rate(PRO, at(f"{day}T10:00"), 1)[0] == "off_peak", day
+    assert c.rate(PRO, at("2027-01-04T10:00"), 1)[0] == "regular"
 
     assert c.rate(HY4, at("2026-12-31T23:59:58"), 1) == ("promo", c.prices[HY4].promo)
     assert c.rate(HY4, at("2027-01-01T00:00:00"), 1) == ("regular", c.prices[HY4].regular)
@@ -73,8 +77,9 @@ def test_stale_prices_are_reported():
     c = model_catalog.load()
     assert c.stale(PRO, FRI_10) == [] and c.stale(HY4, FRI_10) == []
     assert "已经过期" in c.stale(HY4, at("2027-01-01T00:00:00"))[0]
-    assert "节假日表只填到 2026-12-31" in c.stale(FLASH, at("2027-01-01T08:00:00"))[0]
-    assert c.stale("ark:doubao-seed-2-1-pro-260915", at("2027-01-01T08:00:00")) == []  # 不分峰谷的不用节假日表
+    assert c.stale(FLASH, at("2027-12-31T08:00:00")) == []
+    assert "节假日表只填到 2027-12-31" in c.stale(FLASH, at("2028-01-01T08:00:00"))[0]
+    assert c.stale("ark:doubao-seed-2-1-pro-260915", at("2028-01-01T08:00:00")) == []  # 不分峰谷的不用节假日表
 
 
 def test_catalog_rejects_price_mistakes():

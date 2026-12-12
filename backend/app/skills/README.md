@@ -13,6 +13,8 @@
 
 `poster-design`（海报设计，`requires: work`）：灵稿自写（MIT），承接原 `#poster` 海报场景。用工作模式的 `ask_user`、`create_file` / `edit_file`（HTML 版式，可经 `images/<图片编号>` 嵌入用户发的图或 `generate_image` 画的配图）和 `generate_image` 完成多轮海报设计与局部改稿。
 
+`presentation-design`（演示文稿，`requires: run_command`）：灵稿自写（MIT）。规范 16:9 宽屏坐标带、沙箱中文字体（`Noto Sans CJK SC` / `WenQuanYi Micro Hei`）、结论式标题与版面密度，并要求交稿前在沙箱里用 `convert-doc` 排成临时 PDF、调 `view_pages` 检查每一页有没有压字、越界或乱码，修完再交付。
+
 其余三个数据分析技能来自 [anthropics/knowledge-work-plugins](https://github.com/anthropics/knowledge-work-plugins) 的 `data/skills/`，提交 `43ccfc0d22c5dbe2dd7e1b3670a6fbaed4dfe745`，Apache License 2.0（许可证全文见本目录的 `LICENSE-APACHE-2.0.txt`）。2026-11-14 为灵稿改过，改动如下，其余和原文一样。
 
 三个都改的：

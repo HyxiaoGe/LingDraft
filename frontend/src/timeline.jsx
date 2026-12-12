@@ -1123,7 +1123,7 @@ function Thinking({ it, thinking }) {
 function ToolRow({ s, running, files, versions }) {
   if (s.kind === "command") return <CommandRow s={s} running={running} />; // 跑命令：能点开看命令和输出，见 commands.jsx
   const Icon = { read: IconPage, weather: IconCloudSun, place: IconPin, route: IconRoute, flight: IconPlane, train: IconTrain, itinerary: IconTicket,
-    image: IconImage, docs: IconBook, view: IconEye, file: IconClip, write: IconWrite, knowledge: IconFolder, schedule: IconClock, skill: Puzzle }[s.kind] || IconSearch;
+    image: IconImage, docs: IconBook, view: IconEye, pages: IconEye, file: IconClip, write: IconWrite, knowledge: IconFolder, schedule: IconClock, skill: Puzzle }[s.kind] || IconSearch;
   const busy = running && s.pending;
   let main, sub;
   let bad = !s.ok;
@@ -1158,6 +1158,9 @@ function ToolRow({ s, running, files, versions }) {
   } else if (s.kind === "view") { // 看不见图的模型调看图工具：问的是什么
     main = <>看图「{s.text}」</>;
     sub = s.pending ? "查看中…" : s.ok ? "看过了" : s.message || "没看成";
+  } else if (s.kind === "pages") { // 模型检查沙箱里排出来的 PPT / PDF 页面
+    main = <>检查版面{s.text && <>「{s.text}」</>}{s.parts && <span className={proc.lim}>第 {s.parts} 页</span>}</>;
+    sub = s.pending ? "查看中…" : s.ok ? "已检查" : s.message || "没看成";
   } else if (s.kind === "file") { // 读用户发的文件：找的词，或者读的第几页（PPT 第几张、别的第几段）
     const f = files?.[s.text];
     const name = f?.name || (s.pending || !s.ok ? null : s.text); // 还在读、没读成的记的是编号，对不上就不写
@@ -1211,6 +1214,7 @@ const WAITING = [
   ["task", (n) => `${n} 个子任务在查`],
   ["image", () => "正在画图"],
   ["view", () => "正在看图"],
+  ["pages", () => "正在检查版面"],
   ["file", () => "正在读文件"],
   ["knowledge", () => "正在查资料库"],
   ["skill", () => "正在加载技能"],

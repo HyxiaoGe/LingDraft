@@ -54,6 +54,7 @@ FILE_TOOL = "read_file"  # 读用户发的文件、模型写的文件：按段�
 CREATE_TOOL, EDIT_TOOL = "create_file", "edit_file"  # 模型写文件：新建、出新一版（见 app.tools.write_file）
 WRITE_TOOLS = (CREATE_TOOL, EDIT_TOOL)
 RUN_TOOL = "run_command"  # 在沙箱里跑命令（工作任务里才给，见 app.tools.run_command）
+PAGES_TOOL = "view_pages"  # 看沙箱里排出来的页面（PPT / PDF 转图检查版面，见 app.tools.pages）
 SKILL_TOOL = "load_skill"  # 读一个技能的说明（见 app.tools.skills、app.skills）
 ASK_TOOL = "ask_user"  # 模型做到一半停下来问用户，等回答了接着做（见 app.tools.ask_user）
 MAX_ASKS = 2  # 一轮最多问几次（2026-11-10 Sean 定）：再问的不问，让模型按自己的判断做
@@ -69,7 +70,8 @@ ITINERARY_TOOL = "present_itinerary"  # 灵稿自己的排行程（见 app.tools
 TRAVEL_KINDS = {FLIGHT_TOOL: "flight", TRAIN_TOOL: "train"}
 STEP_TOOLS = {"search_web": "search", "read_page": "read", "get_weather": "weather", PLACE_TOOL: "place", ROUTE_TOOL: "route",
               **TRAVEL_KINDS, ITINERARY_TOOL: "itinerary", IMAGE_TOOL: "image", VIEW_TOOL: "view", FILE_TOOL: "file", CREATE_TOOL: "write", EDIT_TOOL: "write", SUBAGENT_TOOL: "task",
-              LIBRARY_TOOL: "library", DOCS_TOOL: "docs", KB_TOOL: "knowledge", RUN_TOOL: "command", SKILL_TOOL: "skill", **dict.fromkeys(TASK_ACTIONS, "schedule")}
+              LIBRARY_TOOL: "library", DOCS_TOOL: "docs", KB_TOOL: "knowledge", RUN_TOOL: "command", PAGES_TOOL: "pages", SKILL_TOOL: "skill",
+              **dict.fromkeys(TASK_ACTIONS, "schedule")}
 BLOCKED_NOTE = "没通过模型服务的内容审核，内容已去掉"  # 内容审核去掉的搜索、读页结果在页面上的说明
 # 没画成的原因在页面上的说法（照 Fusion 的图片卡片），没列的都说“图片生成失败”
 IMAGE_FAILURES = {
@@ -103,6 +105,22 @@ WRITE_FAILURES = {
     "unavailable": "文件暂时存不了",
 }
 WRITE_FAILED = "没写成"
+PAGES_FAILURES = {
+    "not_found": "没找到这个文件",
+    "unsupported": "只能检查 PDF 或 PPT 文件",
+    "too_big": "文件太大，检查不了",
+    "bad_pages": "页码格式不对",
+    "out_of_range": "页码超出范围",
+    "bad_file": "文件打不开",
+    "convert_failed": "排版转换没成功",
+    "timeout": "排版超时了",
+    "busy": "沙箱正忙，稍后再试",
+    "limit": "沙箱今天的次数用完了",
+    "reset": "沙箱工作区已重置",
+    "unavailable": "现在检查不了版面",
+    "failed": "看图服务暂时不可用",
+}
+PAGES_FAILED = "没看成"
 # 命令没跑成的原因在页面上的说法（run_command 结果 artifact 的 failure，见 app.tools.run_command）。跑了、命令自己失败的不在这里（见 state.CommandRun）
 RUN_FAILURES = {
     "empty": "命令是空的，没跑",
@@ -329,6 +347,11 @@ def step_of(call: dict, result: ToolMessage | None) -> ToolStep | None:
         extra = {"limits": [q] if q else [], "parts": "" if q else _text(args.get("parts"))}
     elif kind == "command":
         text, extra = _text(args.get("command")), {}
+    elif kind == "pages":
+        art = result.artifact if result is not None and isinstance(result.artifact, dict) else {}
+        raw = _text(args.get("path"))
+        text = _text(art.get("name")) or (raw.rsplit("/", 1)[-1] if raw else "")
+        extra = {"parts": _text(art.get("pages")) or _text(args.get("pages"))}
     elif kind == "skill":  # 页面上显示的中文名：读成了用结果里记的，还没结果、没读成的按现在的目录对，对不上的就是模型写的那个名字
         art = result.artifact if result is not None and isinstance(result.artifact, dict) else {}
         text, extra = _text(art.get("title")) or skills.title_of(_text(args.get("name"))), {}
@@ -377,6 +400,10 @@ def step_of(call: dict, result: ToolMessage | None) -> ToolStep | None:
         return ToolStep(id=cid, kind=kind, text=text, ok=result.status != "error", message="" if result.status != "error" else "没办成", **extra)
     if kind == "skill":
         return ToolStep(id=cid, kind=kind, text=text, ok=result.status != "error", message="" if result.status != "error" else "没有这个技能")
+    if kind == "pages":
+        ok = result.status != "error"
+        code = result.artifact.get("failure") if isinstance(result.artifact, dict) else None
+        return ToolStep(id=cid, kind=kind, text=text, ok=ok, message="" if ok else PAGES_FAILURES.get(code, PAGES_FAILED), **extra)
     if kind == "command":  # 跑了的带着结果（命令自己失败、被杀掉的也是跑了，页面按退出码和原因说）；没跑成的说原因
         if run := run_of(result):
             return ToolStep(id=cid, kind=kind, text=text, ok=run.ok, run=run)
