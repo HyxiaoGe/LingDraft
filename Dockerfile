@@ -18,8 +18,7 @@ COPY --from=web /web/dist /app/static
 # 对话里画的图、网站图标、用户发的文件的原件存在 /app/data（compose 里挂到宿主机）；对话本身存 Postgres（LINGDRAFT_DATABASE_URL）
 ENV PATH="/app/.venv/bin:$PATH" \
     LINGDRAFT_STATIC_DIR=/app/static \
-    LINGDRAFT_DATA_DIR=/app/data \
-    LINGDRAFT_OUTPUT_DIR=/app/data/output
+    LINGDRAFT_DATA_DIR=/app/data
 EXPOSE 8000
 # 部署的提交号（CI 构建时传进来），记进运行记录、/api/health 里也看得到；放在最后，换版本不让前面的层失效
 ARG LINGDRAFT_VERSION=""

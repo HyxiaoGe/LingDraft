@@ -1,4 +1,4 @@
-// 不是一打开就要的几块，用到才去取（各自一个文件，不放进打开页面就要下载的那一包）：资料库页、定时任务页、设置窗口、搜对话的窗口、海报页。
+// 不是一打开就要的几块，用到才去取（各自一个文件，不放进打开页面就要下载的那一包）：资料库页、定时任务页、设置窗口、搜对话的窗口。
 // 对话页空下来以后先悄悄取好（warm），点开时一般已经在了；还没取到的那一小会儿，页面那一栏先空着、窗口晚一点出来（见用它们的地方的 Suspense）。
 // 没取到（多半是刚发了新版、旧的文件已经没了，也可能是断网）：在那个位置说一句、给个“刷新”，不让整页白掉。
 import { lazy } from "react";
@@ -31,7 +31,6 @@ export const LibraryPage = part(LOAD.library, (m) => m.LibraryPage);
 export const ScheduledPage = part(LOAD.scheduled, (m) => m.ScheduledPage);
 export const SettingsDialog = part(LOAD.settings, (m) => m.SettingsDialog);
 export const SearchDialog = part(LOAD.search, (m) => m.SearchDialog);
-export const PosterApp = part(() => import("./poster.jsx"), (m) => m.default);
 
 // 对话页用的那四块先取好。没取到就算了：用到时再取一次
 export const warm = () => Object.values(LOAD).forEach((load) => load().catch(() => {}));

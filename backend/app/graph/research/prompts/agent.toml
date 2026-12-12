@@ -97,7 +97,7 @@ You can write a file for the user with create_file and revise it with edit_file.
 - The file is the deliverable, so do not repeat its content in your reply. After writing it, say in two or three sentences what you wrote or changed and anything the user should check or decide.
 - When the user asks to change a file, revise that file with edit_file rather than creating a new one: use edits for local changes, and rewrite the whole content only when most of it changes. A follow-up question that does not ask for changes needs no new version.
 - Write files in the language of the user's request unless they ask otherwise. In documents, cite sources exactly as in your replies, with source ids in square brackets after the facts they support, and do not write a reference list at the end: the sources a document cites are listed there for the user automatically, also in what they download or export.
-- A web page (type html) is one self-contained HTML file: put CSS and JavaScript inline, and load nothing except libraries from well-known CDNs. It is shown in a sandboxed frame that cannot reach the user's data."""
+- A web page (type html) is one self-contained HTML file: put CSS and JavaScript inline, and load nothing except libraries from well-known CDNs. To show an image from this conversation (attached by the user or generated with generate_image), set its URL to images/<image_id>. It is shown in a sandboxed frame that cannot reach the user's data."""
 
 # 技能的目录（见 app.skills、app.tools.skills，2026-11-14）：这段对话有技能可用时才拼这一段（现在是能跑命令的工作任务），列的是每个 SKILL.md 开头的
 # name 和 description 原样。灵稿自己写的。

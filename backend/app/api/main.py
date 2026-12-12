@@ -1,18 +1,16 @@
-"""FastAPI 接口（M2）。全部挂在 /api 下，前端 dev server 代理过来。"""
+"""FastAPI 接口。全部挂在 /api 下，前端 dev server 代理过来。"""
 from __future__ import annotations
 
-import io
 import logging
 import mimetypes
 import threading
 import uuid
-import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Literal, NamedTuple
 from urllib.parse import quote
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -27,7 +25,7 @@ from app.api.inspiration import InspirationError, Inspirations
 from app.api.research_runner import (AlreadyPending, BadAnswer, NothingToAnswer, NothingToRegenerate, NothingToRetry, NotIdle, ResearchRunner,
                                       UnknownModel)
 from app.api.run_store import STATUSES
-from app.api.runner import BaseRunner, GraphRunner, RunConflict, valid_thread_id
+from app.api.runner import BaseRunner, RunConflict, valid_thread_id
 from app.api.runner import busy as runner_busy
 from app.files.service import NotSendable, UploadRejected, view as file_view
 from app.graph.research.memory import TEXT_MAX as MEMORY_TEXT_MAX
@@ -74,25 +72,12 @@ async def lifespan(_app: FastAPI):
         tracing.stop()
 
 
-app = FastAPI(title="LingDraft PoC", lifespan=lifespan)
+app = FastAPI(title="LingDraft", lifespan=lifespan)
 _research_mu = threading.Lock()  # 服务启动时建好；测试不走启动流程，请求可能同时第一次用到运行器，只建一个
-_runner: GraphRunner | None = None
 _research: ResearchRunner | None = None
 _favicons: Favicons | None = None
 _inspirations: Inspirations | None = None
 _authenticator: Authenticator | None = None
-
-
-def runner() -> GraphRunner:
-    global _runner
-    if _runner is None:
-        _runner = GraphRunner()
-    return _runner
-
-
-def set_runner(r: GraphRunner) -> None:
-    global _runner
-    _runner = r
 
 
 def research() -> ResearchRunner:
@@ -196,88 +181,6 @@ def _admit(r: ResearchRunner, who: Identity) -> None:
         r.quota.admit(who)
     except Exhausted as e:
         raise HTTPException(429, e.detail()) from None
-
-
-def _dir(r: GraphRunner, thread_id: str) -> Path:
-    try:
-        return r.thread_dir(thread_id)
-    except ValueError:
-        raise HTTPException(404, "thread 不存在") from None
-
-
-def _inside(root: Path, path: Path) -> bool:
-    """解析掉符号链接以后仍在线程目录下：目录里有指向外面的链接（子目录或文件）也读不出去。"""
-    return path.resolve().is_relative_to(root.resolve())
-
-
-def _safe_file(root: Path, name: str) -> Path:
-    """root 是线程目录；边界按线程目录算，目录里指向外面的链接也读不出去。"""
-    if "/" in name or "\\" in name or name.startswith("."):
-        raise HTTPException(400, "非法文件名")
-    path = root / name
-    if not _inside(root, path) or not path.is_file():
-        raise HTTPException(404, "文件不存在")
-    return path
-
-
-def _zip(root: Path, src: Path, filename: str) -> Response:
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        for p in src.iterdir():
-            if p.is_file() and _inside(root, p):
-                z.write(p, p.name)
-    return Response(buf.getvalue(), media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{filename}"'})
-
-
-@app.post("/api/threads")
-async def create_thread(
-    request: Annotated[str, Form()],
-    image: Annotated[UploadFile | None, File()] = None,
-):
-    r = runner()
-    thread_id = uuid.uuid4().hex[:8]
-    image_path = None
-    if image is not None and image.filename:
-        suffix = Path(image.filename).suffix.lower() or ".png"
-        if suffix not in (".png", ".jpg", ".jpeg", ".webp"):
-            raise HTTPException(400, "只支持 png / jpg / webp")
-        tdir = r.thread_dir(thread_id)
-        tdir.mkdir(parents=True, exist_ok=True)
-        image_path = tdir / f"product{suffix}"
-        image_path.write_bytes(await image.read())
-    return _sse(r.start(thread_id, request, str(image_path) if image_path else None))
-
-
-class ResumeBody(BaseModel):
-    payload: dict
-
-
-@app.post("/api/threads/{thread_id}/resume")
-async def resume_thread(thread_id: str, body: ResumeBody):
-    r = runner()
-    _view(r, thread_id)
-    try:
-        return _sse(r.resume(thread_id, body.payload))
-    except RunConflict as e:
-        raise HTTPException(409, str(e)) from None
-
-
-@app.get("/api/threads/{thread_id}/state")
-async def get_state(thread_id: str):
-    return _view(runner(), thread_id)
-
-
-@app.get("/api/threads/{thread_id}/files/{name}")
-async def get_file(thread_id: str, name: str):
-    return FileResponse(_safe_file(_dir(runner(), thread_id), name))
-
-
-@app.get("/api/threads/{thread_id}/export")
-async def export_zip(thread_id: str):
-    if not _view(runner(), thread_id)["exported"]:
-        raise HTTPException(404, "尚未导出，请先在 review 中确认")
-    tdir = _dir(runner(), thread_id)
-    return _zip(tdir, tdir, f"poster-{thread_id}.zip")
 
 
 # ---- 对话场景（模块和接口路径沿用 research） ----

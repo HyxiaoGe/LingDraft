@@ -272,9 +272,8 @@ export default function Workspace() {
     refreshList();
     navigate(pageRef.current ? PAGES[pageRef.current] : pathOf(tid), false);
     if (tid) restore(tid, gen.current);
-    // 浏览器前进后退、手动改了地址：地址栏已经是了，只换页面（去海报页时这个页面会被换掉，不用管）
+    // 浏览器前进后退、手动改了地址：地址栏已经是了，只换页面
     const onPop = () => {
-      if (location.hash === "#poster") return;
       const p = oldPage();
       if (p) { // 后退到以前的设置页、记忆页地址：弹出窗口，对话不动
         setSettings(p);

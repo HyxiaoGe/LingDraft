@@ -1,17 +1,14 @@
-# LingDraft backend（海报：M1 图 + M2 接口；对话：agent + CLI + 接口）
-
-黑五海报单场景的 LangGraph 实现：`intake → confirm_facts(中断) → 风格 → plan_layout → render → check → review(中断) → revise / manual_edit / change_fact / export`。
+# LingDraft backend（对话 agent + CLI + 接口）
 
 对话场景（模块和接口路径沿用 research）：一条线程就是一段对话。用户每说一句，同一个 `create_agent` 接着上下文往下做：搜索、读网页、查文档、查天气、查地点、比路线、查航班火车、排行程、画图、取当前时间，读用户发的文件、看用户发的图、查用户自己的资料库、写文件（Artifact），也可以用 `task` 把一件查资料的事交给子 agent（它在自己的上下文里搜、读，交回一份报告），最后给一段带来源角标的回复。之前的报告、提问卡都已经拿掉。模型能选（见下面的“对话的模型”），默认是 Auto：第一句话判断难易，复杂的用 DeepSeek V4 Pro、开思考，简单的用免费额度上的模型；Auto 的子 agent 用 Flash；起标题用 Flash、不开思考，和第一次调模型同时跑，不让回答等它；推荐问题在这一轮答完后起，不开思考。对话太长时，发给模型的那份会压一压；关于用户的长期记忆每天整理一次，放进系统提示词（见下面的“上下文压缩和长期记忆”）。
 
 ## 运行
 
-先把 `.env.example` 复制为 `.env` 并填入 `ARK_API_KEY`（不填只能用 `--fake` / `LINGDRAFT_FAKE=1`）。对话还要配 `LINGDRAFT_DATABASE_URL`（必须配，见下面的“存储”），真实模型要 `DEEPSEEK_API_KEY` 和 `AGENT_TOOLS_API_KEY`。
+先把 `.env.example` 复制为 `.env` 并配好 `LINGDRAFT_DATABASE_URL`（必须配，见下面的“存储”）；不配模型 key 时只能用 `--fake` / `LINGDRAFT_FAKE=1`，真实模型要 `DEEPSEEK_API_KEY` 和 `AGENT_TOOLS_API_KEY`。
 
 ```bash
 uv sync
-uv run playwright install chromium
-uv run pytest -q            # 不联网（FakePlanner / FakeResearchPlanner + MockTransport 网关），对话存在内存里
+uv run pytest -q            # 不联网（FakeResearchPlanner + MockTransport 网关），对话存在内存里
 ```
 
 Web 方式（M2）：
@@ -25,9 +22,8 @@ cd ../frontend && npm install && npm run dev                    # http://localho
 
 环境变量（开关型的认 1/0、true/false、yes/no、on/off，不分大小写，写成别的值启动时直接报错）：
 
-- 通用：`LINGDRAFT_FAKE=1` 用假模型；`LINGDRAFT_DATA_DIR`、`LINGDRAFT_OUTPUT_DIR` 改数据和产出目录；`LINGDRAFT_STATIC_DIR` 由后端出前端页面（镜像里配好了）；`LINGDRAFT_VERSION` 是部署的提交号（镜像构建时带进来）。
+- 通用：`LINGDRAFT_FAKE=1` 用假模型；`LINGDRAFT_DATA_DIR` 改数据目录；`LINGDRAFT_STATIC_DIR` 由后端出前端页面（镜像里配好了）；`LINGDRAFT_VERSION` 是部署的提交号（镜像构建时带进来）。
 - 登录（见 `app/identity.py`）：`AUTH_URL`（单独部署的 auth 服务的公开地址，也是 JWT 的签发者，默认值见 `app/config.py`）、`AUTH_CLIENT_ID`（灵稿在它那里登记的应用；不配就没有登录，所有人都是游客）、`AUTH_INTERNAL_URL`（后端取验签公钥走的内网地址，不配就用公开地址）、`AUTH_REDIS_URL`（auth 服务的 Redis，查别处退出登录的吊销标记；不配就等 token 自己过期）；`LINGDRAFT_GUEST_SECRET` 签游客令牌的密钥（部署必配，不配每次启动随机一个，重启后游客的对话找不回）、`LINGDRAFT_GUEST_PER_IP_DAILY` 一个地址一天最多领几个游客身份（默认 5，配合游客的总额度防刷）。登录页面跳到 auth 服务再回来（redirect URI 必须是 https 或 localhost），所以内网 http 地址只能当游客用。
-- 海报：`ARK_API_KEY`、`ARK_BASE_URL`、`ARK_MODEL`、`ARK_MODEL_LITE`、`ARK_IMAGE_MODEL`；`LINGDRAFT_BACKGROUND=0` 关闭背景图生成。
 - 对话的存储：`LINGDRAFT_DATABASE_URL`，必须配。
 - 对话的模型：env 里只放各家的 key 和地址，用哪些模型写在 `app/models.toml`。现在接了 DeepSeek、豆包、Kimi、Grok、千问、小米 MiMo、智谱 GLM、腾讯混元（TokenHub）、MiniMax，key 是 `DEEPSEEK_API_KEY`、`ARK_API_KEY`、`MOONSHOT_API_KEY`、`XAI_API_KEY`、`DASHSCOPE_API_KEY`、`MIMO_API_KEY`、`ZHIPUAI_API_KEY`、`HUNYUAN_API_KEY`、`MINIMAX_API_KEY`；地址默认是国内站（见 `app/config.py`），换地址设同名的 `*_BASE_URL`。TokenHub 上的免费额度（厂商写 `tokenhub`）和混元用同一个地址和 key，记账、熔断分开记；百炼上的（`dashscope`）用千问的 key。
   - 选项（`[[options]]`）是输入框旁边能选的，Auto 在第一个。模型写成 LangChain `init_chat_model` 的“厂商:模型”，可以另配子 agent 用的模型、思考开关（`toggle` 用户能开关、`always`、`never`）和思考强度（不给用户看）。`vision = true` 是看得见图（用户发的图直接给它看，看不见的用看图工具，见下面的“图片和文件”）。没配 key 的那家不出现在列表里。`status = "hidden"` 是新对话不再提供、老对话照常用；`"retired"` 是厂商也停了，老对话从下一轮起改用 Auto。`access` 是最低哪一档能选（`guest` 游客、`user` 登录用户、`admin` 管理员；不写是 `user`）：游客能选 Auto 和轻量模型，要登录的照样列出来、页面上锁着，直接调接口选它返回 403。Auto 必须给游客。
@@ -53,8 +49,6 @@ cd ../frontend && npm install && npm run dev                    # http://localho
   - `AGENT_TOOLS_URL`、`AGENT_TOOLS_API_KEY`：agent-tools 网关，管搜索、读网页、查文档、天气、地图、航班火车、生图。都走网关的 MCP（`/search/mcp`、`/reader/mcp`、`/context7/mcp`、`/weather/mcp`、`/maps/mcp`、`/flyai/mcp`、`/image/v2/mcp`），起服务时连上取工具；没连上的先这样起来（搜索、读网页、画图、地图、航班火车是同名的占位工具，调了说服务暂时连不上；天气、查文档先不带），后台每分钟再试，连上一个换一个。画的图存在 image-service 里，按编号经网关取、删（`/image/v1/images/{id}`）。跑命令走网关的 `/sandbox/v1`（不是 MCP），`LINGDRAFT_SANDBOX=0` 关掉。
   - `FUSION_URL`：新对话页的“今日灵感”从 Fusion 取。
   - 资料库的向量、重排都调百炼，用 `DASHSCOPE_API_KEY`；重排的地址可以用 `KB_RERANK_URL` 换。
-
-海报的接口：`POST /api/threads`（multipart：request，image 可选）和 `POST /api/threads/{id}/resume`（`{"payload": ...}`）都返回 SSE：`thread` / `started` / `progress` / `node` / `interrupt` / `error` 事件，`state` 事件是完整状态，最后以 `end` 收尾；每个事件带 `id`（“执行-序号”），安静 15 秒发一行注释保活；`GET /api/threads/{id}/state`；`GET /api/threads/{id}/files/{name}`；`GET /api/threads/{id}/export` 打包 zip。
 
 ## 对话接口
 
@@ -208,6 +202,7 @@ SSE 事件：
 - 改用片段替换（每段 `old_text` 要在全文里恰好出现一次，不做模糊匹配）或者整篇重写。
 - 一轮里一份文件只出一版：同一轮里又改了这一轮写的那版，新的顶替它、版本号不变。
 - 输出被截断（`finish_reason=length`）的那次不存。用户发的文件只读。
+- 网页（HTML）在右栏隔离的 iframe 里预览；网页里写 `images/<图片编号>` 可以引用这段对话里用户发的图或 `generate_image` 画的图（`frontend/src/preview.js` 预览时换成取图接口的地址，源码和下载保持原文）。
 - 不收钱，只给主 agent。写的过程边流边推给页面（SSE 的 `draft`），写成了的在 `turns` 的工具步骤里。
 
 跑命令（沙箱，`app/tools/run_command.py`）：
@@ -277,13 +272,13 @@ SSE 事件：
 
 写好的做法，模型碰到对口的活先读一份再动手（`app/skills/`、`app/tools/skills.py`）。格式照 [Agent Skills](https://agentskills.io/specification)。
 
-- 一个技能一个目录：`app/skills/<名字>/SKILL.md`，开头的 YAML 写 `name`（和目录同名）、`description`（做什么、什么时候用），后面是给模型看的说明（英文）。灵稿自己用的两项在 `metadata` 里：`title` 是页面上的中文名，`requires: run_command` 表示要能跑命令才用得上。后端启动时全部读一遍、记在内存里，格式不对启动就报错；加、改技能以后重启后端。现有技能的来源和改动见 `app/skills/README.md`。
+- 一个技能一个目录：`app/skills/<名字>/SKILL.md`，开头的 YAML 写 `name`（和目录同名）、`description`（做什么、什么时候用），后面是给模型看的说明（英文）。灵稿自己用的两项在 `metadata` 里：`title` 是页面上的中文名，`requires` 写什么对话才给（`work` 是工作任务里给；`run_command` 是要能跑命令才用得上）。后端启动时全部读一遍、记在内存里，格式不对启动就报错；加、改技能以后重启后端。现有技能的来源和改动见 `app/skills/README.md`。
 - 给模型分两层。目录（每个技能的 `name` 和 `description`）是系统提示词里的一段（`prompts/agent.toml` 的 `[agent].skills`，排在讲用户发的文件那一段后面），每次调模型都带着；正文等模型调 `load_skill(name)` 才给，作为工具结果留在对话里。读不读、读哪个由模型看目录判断，代码不按关键词、文件类型去配。
-- 哪些对话给（`agent.skills_offered`）：要跑命令的技能只在能跑命令的对话里给（`agent.can_run`：工作任务、配了沙箱、登录用户）。现在的三个都要跑命令，所以普通对话、游客的系统提示词里没有这一段，`load_skill` 也从请求里拿掉（`ModelSelect`）；模型硬调了也不给。
+- 哪些对话给（`agent.skills_offered`）：`requires: work` 的技能（`poster-design`）在工作任务里给；`requires: run_command` 的三个数据分析技能只在能跑命令的对话里给（`agent.can_run`：工作任务、配了沙箱、登录用户）。普通对话（Chat）的系统提示词里没有这一段，`load_skill` 也从请求里拿掉（`ModelSelect`）；模型硬调了也不给。
 - `load_skill`：名字对不上的回一句“没有这个技能”和能用的名字；正文还原样留在发给模型的那份里的，再读只回一句“已经在了”（`history.skill_loaded`、`compaction.uncompacted`）。不跑东西、不产生来源、不收钱，只给主 agent，排在工具列表最后（前面的工具定义不动）。
 - 上下文压缩第一层把之前几轮读技能的结果换成一句说明（`prompts/compaction.toml` 的 `skill_cleared`），换掉以后可以再读。
 - 页面：`turns` 的工具步骤里 `kind` 是 `skill`，`text` 是技能的中文名；没读成的 `ok` 是 false，`message` 是“没有这个技能”。
-- 目录只写在 `load_skill` 的工具说明里时真实模型不读（DeepSeek V4 Pro 的思考里没提过技能），所以放进了系统提示词。回放评测（`app.evals`）跑的对话不能跑命令，没有技能：评测测不到它，也不受它影响。
+- 目录只写在 `load_skill` 的工具说明里时真实模型不读（DeepSeek V4 Pro 的思考里没提过技能），所以放进了系统提示词。回放评测（`app.evals`）跑的普通对话没有技能，工作任务用例能看到 `requires: work` 的技能目录，不能跑命令所以没有 `requires: run_command` 的技能。
 - 现在一个技能只认 `SKILL.md` 这一份，目录里放脚本、参考文件模型读不到。
 
 ## 身份和其他接口
@@ -302,29 +297,15 @@ SSE 事件：
 
 ## CLI
 
-CLI 演示（`--fake` 用确定性假模型；去掉 `--fake` 需设置 `ARK_API_KEY`，走豆包）：
+命令行和页面走同一个运行器，所以也要能连上库（`--fake` 用确定性假模型）。运行时逐字打印思考和正文，以及每一步工具。用法见 `app/cli.py` 顶部注释：
 
 ```bash
-uv run python -m app.cli new "某品牌蓝牙耳机黑五预热，5 折，11.20 到 11.27" --fake
-# 打印 thread_id 和待确认载荷，之后逐步回传：
-uv run python -m app.cli resume <thread_id> '{"values":{"product_name":"蓝牙耳机","offer":"5 折","date_range":"11.20 至 11.27","cta":null,"rules":null}}' --fake
-uv run python -m app.cli resume <thread_id> '{"style_id":"s1"}' --fake            # 或 {"custom":"复古胶片感"}
-uv run python -m app.cli resume <thread_id> '{"action":"edit","target":"headline","instruction":"更有紧迫感"}' --fake
-uv run python -m app.cli resume <thread_id> '{"action":"manual_edit","target":"subhead","content":"我的副标题"}' --fake
-uv run python -m app.cli resume <thread_id> '{"action":"change_fact"}' --fake     # 回到事实确认
-uv run python -m app.cli resume <thread_id> '{"action":"approve"}' --fake
-uv run python -m app.cli state <thread_id>
-```
-
-对话场景 CLI（`--scenario research`）和页面走同一个运行器，所以也要能连上库。运行时逐字打印思考和正文，以及每一步工具。用法见 `app/cli.py` 顶部注释：
-
-```bash
-uv run python -m app.cli --scenario research --fake new "杭州这周末天气怎么样"
-uv run python -m app.cli --scenario research --fake say <thread_id> "接着说"
-uv run python -m app.cli --scenario research --fake retry <thread_id>
-uv run python -m app.cli --scenario research --fake regenerate <thread_id>
-uv run python -m app.cli --scenario research state <thread_id>
-uv run python -m app.cli --scenario research dream          # 马上整理一次长期记忆
+uv run python -m app.cli --fake new "杭州这周末天气怎么样"
+uv run python -m app.cli --fake say <thread_id> "接着说"
+uv run python -m app.cli --fake retry <thread_id>
+uv run python -m app.cli --fake regenerate <thread_id>
+uv run python -m app.cli --fake state <thread_id>
+uv run python -m app.cli --fake dream          # 马上整理一次长期记忆
 ```
 
 对话给模型看的文字（系统提示词、工具描述、系统注入的说明）都在 `app/graph/research/prompts/` 的几份 toml 里（按主 agent、子 agent、各类工具、压缩、后台分开，哪份放什么见那个目录的 `__init__.py`），改文字不用动代码，改完重启后端。改了提示词或对话链路，先跑一遍回放评测（`uv run python -m app.evals.research`，用真实模型，要花钱，见 `evals/README.md`）。
@@ -384,16 +365,10 @@ uv run python -m app.cli --scenario research dream          # 马上整理一次
 - 后台一个线程用自己的连接写库，写不上只打日志。服务、命令行、评测起来时开（配了库才开），单元测试不开。
 - 对账：`uv run python -m app.costs --days 7`，按北京时间的天、厂商、模型汇总，和各家后台的账单比。本机跑评测记在本机连的库里，对账时和线上的加起来。
 
-海报的检查点还在 SQLite 里（`data/checkpoints.sqlite`），每个 thread 的 `v{n}.png / v{n}.html` 和导出的 `final.png / final.html / brief.json` 在 `output/<thread_id>/`。进程重启后 `resume` 可直接续跑。
-
 ## 目录
 
-- `app/graph/poster/state.py` 事实 / 元素 / 版本模型与三个中断的回传 schema
-- `app/graph/poster/nodes.py` 节点与路由；`graph.py` 建图与检查点
-- `app/llm.py` `Planner` 协议：`ArkPlanner`（豆包，json_schema 结构化输出）/ `FakePlanner`
-- `app/render/` Jinja2 模板 → Playwright 截图；`checks.py` 事实逐字比对 / 违禁词 / 溢出
 - `app/api/` FastAPI：
-  - `runner.py`：两种场景共用的部分，即运行占位 `RunRegistry` 和事件日志 `EventLog`（转成 SSE；两者都是进程内实现，多 worker 时换共享存储）；还有海报的 `GraphRunner`（同步的图放进一个工作线程）。
+  - `runner.py`：运行占位 `RunRegistry`、事件日志 `EventLog`（转成 SSE；两者都是进程内实现，多 worker 时换共享存储）和基类 `BaseRunner`。
   - `research_runner.py`：对话的运行器，在 `app/aio.py` 的事件循环里异步地跑。管排队、停止、排着的话和插话、重试和重新回答、状态视图；`open_storage` 打开存储。
   - `run_store.py`：运行记录、排着的话、对话归谁和置顶。
   - `drafts.py`：模型写文件、写命令时，把流出来的参数边收边解成 SSE 的 `draft`、`writing`。
@@ -443,11 +418,10 @@ uv run python -m app.cli --scenario research dream          # 马上整理一次
 - `app/model_guard.py` 模型服务出错的分类和熔断；`app/aio.py` 对话的事件循环
 - `app/evals/` + `evals/` 回放评测：用真实模型跑 `evals/research/cases.yaml`，按轨迹和裁判模型打分，用法和写用例的约定见 `evals/README.md`
 - `../frontend/` Vite + React 对话式页面（参照 WorkBuddy）。
-  - 海报（`#poster`）：需求气泡 → 漂浮问题卡逐项确认事实 → 风格卡 → 海报 + 元素状态内嵌在助手回复里 → 评审卡 / 自由文本改稿 → 导出。
   - 对话页：`src/workspace.jsx`。左栏（`sidebar.jsx`）是对话列表（能搜标题，每条能置顶、改名、导出、删除）、资料库入口、额度和账号；中间是对话；右栏看模型写的文件（`artifact.jsx`）、这段对话的文件列表和用户发的文件（`workspace-files.jsx`）。`timeline.jsx` 里每一轮先是过程（思考、搜索、读页、子任务按先后，跑的时候展开，跑完收起），然后是天气卡片、地点卡、路线卡、航班卡、火车卡、行程卡、画的图，再是带来源角标的正文、写的文件的卡片和这条回答用到的来源，最后一轮下面是推荐问题；回答时又说的话贴在输入框上沿。模型停下来问用户时出问题卡，要用户位置时出位置卡（取位置在 `locate.js`）。设置窗口（`settings.jsx`）里有记忆（`memory.jsx`）；资料库是单独一页（`/library`，`knowledge.jsx`）。
-- `tests/`：
-  - 海报：T1 T2 T4 T5 T6 T8 + 校验重试、风格自定义、cta 绑定等。
-  - 对话（都只用假模型）：
+- `tests/`（都只用假模型）：
+  - `test_api.py`：健康检查、静态资源回退与缓存头。
+  - 对话：
     - `test_research.py`：多轮对话、流式事件、停止和重新生成、内容审核、检查点往返、来源。
     - `test_research_runs.py`：并行执行、运行占位、断线续读、失败后重试、停止。
     - `test_research_queue.py`：排着的话和插话。

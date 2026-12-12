@@ -156,10 +156,11 @@ def can_run(state: dict, runtime) -> bool:
 
 
 def skills_offered(state: dict, runtime) -> list[skills.Skill]:
-    """这段对话能用的技能（见 app.skills、app.tools.skills）：要跑命令才用得上的，只在能跑命令的对话里给（见 can_run）。
-    目录拼在系统提示词里（system_prompt 的 skills）；能不能跑命令整段对话不变，所以那一段也不变。"""
-    run = can_run(state, runtime)
-    return [s for s in skills.catalog() if run or not s.needs_run]
+    """这段对话能用的技能（见 app.skills、app.tools.skills）：要跑命令的只在能跑命令的对话里给（见 can_run），
+    要工作任务的只在工作任务里给（见 working）。
+    目录拼在系统提示词里（system_prompt 的 skills）；是不是工作任务、能不能跑命令整段对话不变，所以那一段也不变。"""
+    work, run = working(state), can_run(state, runtime)
+    return [s for s in skills.catalog() if (run or not s.needs_run) and (work or not s.needs_work)]
 
 
 def can_schedule(runtime) -> bool:

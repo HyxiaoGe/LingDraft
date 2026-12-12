@@ -5,13 +5,15 @@
 灵稿自己用的两项放在 `metadata` 里：
 
 - `title`：页面上显示的中文名，必填。
-- `requires: run_command`：要能跑命令才用得上。不能跑命令的对话（普通对话、游客、没配沙箱）不给这个技能。
+- `requires`：什么对话才给这个技能。`work` 是工作任务里给；`run_command` 是要能跑命令才用得上（不能跑命令的对话——普通对话、游客、没配沙箱——不给这个技能）。
 
 说明是给模型看的，用英文写。写错了格式后端启动时就报错。
 
 ## 来源和改动
 
-三个技能都来自 [anthropics/knowledge-work-plugins](https://github.com/anthropics/knowledge-work-plugins) 的 `data/skills/`，提交 `43ccfc0d22c5dbe2dd7e1b3670a6fbaed4dfe745`，Apache License 2.0（许可证全文见本目录的 `LICENSE-APACHE-2.0.txt`）。2026-11-14 为灵稿改过，改动如下，其余和原文一样。
+`poster-design`（海报设计，`requires: work`）：灵稿自写（MIT），承接原 `#poster` 海报场景。用工作模式的 `ask_user`、`create_file` / `edit_file`（HTML 版式，可经 `images/<图片编号>` 嵌入用户发的图或 `generate_image` 画的配图）和 `generate_image` 完成多轮海报设计与局部改稿。
+
+其余三个数据分析技能来自 [anthropics/knowledge-work-plugins](https://github.com/anthropics/knowledge-work-plugins) 的 `data/skills/`，提交 `43ccfc0d22c5dbe2dd7e1b3670a6fbaed4dfe745`，Apache License 2.0（许可证全文见本目录的 `LICENSE-APACHE-2.0.txt`）。2026-11-14 为灵稿改过，改动如下，其余和原文一样。
 
 三个都改的：
 

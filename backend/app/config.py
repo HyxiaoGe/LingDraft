@@ -23,7 +23,6 @@ def _flag(name: str, default: bool) -> bool:
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = Path(os.environ.get("LINGDRAFT_DATA_DIR", BACKEND_DIR / "data"))
-OUTPUT_DIR = Path(os.environ.get("LINGDRAFT_OUTPUT_DIR", BACKEND_DIR / "output"))
 # 用户上传的文件（2026-11-08 Sean 定）：原件存数据卷（dev 上 compose 挂着 /app/data），文字存 Postgres（见 app.files）
 FILES_DIR = Path(os.environ.get("LINGDRAFT_FILES_DIR", DATA_DIR / "files"))
 FILE_MAX_BYTES = 20 * 1024 * 1024  # 单个文件上限（Sean 定 20 MB）
@@ -45,8 +44,6 @@ KB_RERANK_URL = os.environ.get("KB_RERANK_URL", "https://dashscope.aliyuncs.com/
 
 ARK_BASE_URL = os.environ.get("ARK_BASE_URL", "https://ark.cn-beijing.volces.com/api/v3")
 ARK_API_KEY = os.environ.get("ARK_API_KEY")
-ARK_MODEL = os.environ.get("ARK_MODEL", "doubao-seed-2-1-pro-260915")
-ARK_MODEL_LITE = os.environ.get("ARK_MODEL_LITE", "doubao-seed-2-1-lite-260915")
 
 # 语音输入（豆包流式语音识别 2.0，见 app/speech.py）。豆包语音控制台的 key，和方舟的 ARK_API_KEY 不是同一把。
 # 不配就没有麦克风。资源默认按时长计费，不要换成按并发的
@@ -101,9 +98,6 @@ SCHEDULED_TICK_S = int(os.environ.get("LINGDRAFT_SCHEDULED_TICK_S", "30"))
 SCHEDULED_TASKS_MAX = int(os.environ.get("LINGDRAFT_SCHEDULED_TASKS_MAX", "5"))
 SCHEDULED_MAX_FAILURES = int(os.environ.get("LINGDRAFT_SCHEDULED_MAX_FAILURES", "3"))
 
-ARK_IMAGE_MODEL = os.environ.get("ARK_IMAGE_MODEL", "doubao-seedream-5-0-flash-260915")
-# 背景图生成开关（M2 起默认开）；关闭时背景为模板渐变
-BACKGROUND_ENABLED = _flag("LINGDRAFT_BACKGROUND", True)
 USE_FAKE_PLANNER = _flag("LINGDRAFT_FAKE", False)
 RESEARCH_WORKERS = int(os.environ.get("LINGDRAFT_RESEARCH_WORKERS", "4"))  # 同时跑几个调研线程，多出来的排队
 # 对话（检查点、长期记忆、运行记录）存 Postgres（postgresql://用户:密码@主机:端口/库）；没配服务起不来
@@ -134,8 +128,6 @@ CREDITS_GUESTS_DAILY = int(os.environ.get("LINGDRAFT_CREDITS_GUESTS_DAILY", "500
 # 依据：线上 V4 Pro 38 轮每轮中位 166、平均 301（11-05～07）。游客每天 1000 ≈ 5 次，登录用户每天 10000 ≈ 50 次
 CREDITS_PER_ASK = int(os.environ.get("LINGDRAFT_CREDITS_PER_ASK", "200"))
 VERSION = os.environ.get("LINGDRAFT_VERSION", "")  # 部署时的提交号（镜像构建时带进来），记进运行记录；本机为空
-
-MAX_CHECK_RETRIES = 2
 
 # dev 上的 agent-tools 网关：搜索、读网页、天气、生图（MCP），取图、删图，Bearer 产品密钥
 AGENT_TOOLS_URL = os.environ.get("AGENT_TOOLS_URL", "http://agent-tools-gateway:8100")

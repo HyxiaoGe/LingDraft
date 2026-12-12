@@ -1,5 +1,6 @@
 """技能（app.skills、load_skill，2026-11-14 起，见 docs/Skills方案.md）：目录拼在系统提示词里，说明正文模型读了才给；
-目录和工具只在这段对话有技能可用时给（现在的三个都要跑命令：工作任务、登录用户）；说明还在的不再给一遍，被压缩换成一句话的可以再读。
+目录和工具只在这段对话有技能可用时给（requires: work 在工作任务里给，requires: run_command 还要登录且配了沙箱；普通对话不给）；
+说明还在的不再给一遍，被压缩换成一句话的可以再读。
 只用假模型（“用技能：X”）。"""
 
 from __future__ import annotations
@@ -25,7 +26,8 @@ from app.tools.skills import make_load_skill_tool
 from tests.auth_helpers import USER, bearer, guest_token
 from tests.research_helpers import events, last, new, say
 
-NAMES = ["data-visualization", "statistical-analysis", "validate-data"]
+RUN_NAMES = ["data-visualization", "statistical-analysis", "validate-data"]
+NAMES = ["data-visualization", "poster-design", "statistical-analysis", "validate-data"]
 
 
 # ---- 读技能目录 ----
@@ -33,16 +35,22 @@ NAMES = ["data-visualization", "statistical-analysis", "validate-data"]
 
 def test_the_bundled_skills_load():
     got = {s.name: s for s in skills.catalog()}
-    assert list(got) == NAMES and [s.title for s in got.values()] == ["数据可视化", "统计分析", "分析核查"]
-    assert all(s.needs_run for s in got.values())  # 三个都要在沙箱里算、画
+    assert list(got) == NAMES and [s.title for s in got.values()] == ["数据可视化", "海报设计", "统计分析", "分析核查"]
+    assert [s.name for s in got.values() if s.needs_run] == RUN_NAMES
+    assert all(s.needs_work for s in got.values())
+    assert not got["poster-design"].needs_run and got["poster-design"].needs_work
     for s in got.values():
         assert s.description == " ".join(s.description.split()) and s.body.startswith("# ")
         # 给 Claude Code 的东西没带过来：斜杠命令、原仓库里的文件
         assert "/validate-data" not in s.body and "CONNECTORS" not in s.body
+    # 海报技能：讲清 HTML 画布比例、对话图片引用、不编造事实和局部修改
+    poster = got["poster-design"].body
+    assert "images/<image_id>" in poster and "aspect-ratio" in poster and "edit_file" in poster
     # 样式表会把字体换掉（沙箱里中文成方框）：示例里换完样式接着把字体设回来；沙箱里没有窗口，不 show
     viz = got["data-visualization"].body
     after = viz[viz.index("plt.style.use("):][:400]
     assert "plt.rcParams['font.sans-serif'] = ['WenQuanYi Micro Hei', 'DejaVu Sans']" in after and ".show()" not in viz
+    assert skills.title_of("poster-design") == "海报设计"
     assert skills.title_of("validate-data") == "分析核查" and skills.title_of("nope") == "nope"
 
 
@@ -56,13 +64,15 @@ def _write(root, name: str = "demo", front: str | None = GOOD, body: str = "# De
 
 
 def test_a_directory_of_skills_reads_in_name_order(tmp_path):
-    _write(tmp_path, "zeta", "name: zeta\ndescription: |\n  Line one,\n  line two.\nlicense: MIT\nmetadata:\n  title: 第二个\n  requires: run_command")
+    _write(tmp_path, "zeta", "name: zeta\ndescription: |\n  Line one,\n  line two.\nlicense: MIT\nmetadata:\n  title: 第三个\n  requires: run_command")
+    _write(tmp_path, "mid", "name: mid\ndescription: For work tasks.\nmetadata:\n  title: 第二个\n  requires: work")
     _write(tmp_path)
     (tmp_path / "__pycache__").mkdir()  # 不是技能的目录、目录外面的文件（说明、许可证）不管
     (tmp_path / "README.md").write_text("说明")
-    a, b = skills.catalog(tmp_path)
-    assert (a.name, a.title, a.description, a.body, a.needs_run) == ("demo", "演示", "Does a thing. Use when asked.", "# Demo\n\nDo it.", False)
-    assert (b.name, b.title, b.description, b.needs_run) == ("zeta", "第二个", "Line one, line two.", True)
+    a, m, b = skills.catalog(tmp_path)
+    assert (a.name, a.title, a.description, a.body, a.needs_run, a.needs_work) == ("demo", "演示", "Does a thing. Use when asked.", "# Demo\n\nDo it.", False, False)
+    assert (m.name, m.title, m.needs_run, m.needs_work) == ("mid", "第二个", False, True)
+    assert (b.name, b.title, b.description, b.needs_run, b.needs_work) == ("zeta", "第三个", "Line one, line two.", True, True)
 
 
 @pytest.mark.parametrize(("front", "body", "why"), [
@@ -77,7 +87,7 @@ def test_a_directory_of_skills_reads_in_name_order(tmp_path):
     (GOOD, "", "没有正文"),
     (GOOD, "字" * 20_001, "正文超过 20000"),
     ("name: demo\ndescription: Does a thing.", "# Demo", "没有 title"),
-    (GOOD + "\n  requires: network", "# Demo", "requires 只认 run_command"),
+    (GOOD + "\n  requires: network", "# Demo", "requires 只认 work、run_command"),
     (GOOD + "\n  version: 2", "# Demo", "字符串到字符串"),
 ])
 def test_a_broken_skill_fails_loudly(tmp_path, front, body, why):
@@ -133,14 +143,15 @@ def _runtime(msgs: list, *, work: bool = True, sandbox: bool = True, owner: str 
                        stream_writer=lambda _: None, tool_call_id="c9", store=None)
 
 
-def test_skills_that_need_commands_are_only_offered_where_commands_run(monkeypatch):
+def test_skills_are_gated_by_work_mode_and_command_access(monkeypatch):
     plain = skills.Skill(name="plain-writing", title="写作", description="Write plainly.", body="# Plain\n\nShort words.", needs_run=False)
     bundled = skills.catalog()
     monkeypatch.setattr(skills, "catalog", lambda: (*bundled, plain))
     work, chat = _runtime([]), _runtime([], work=False)
     assert [s.name for s in skills_offered(work.state, work)] == [*NAMES, "plain-writing"]
-    for rt in (chat, _runtime([], sandbox=False), _runtime([], owner="guest:abc")):  # 普通对话、没配沙箱、游客
-        assert [s.name for s in skills_offered(rt.state, rt)] == ["plain-writing"]
+    assert [s.name for s in skills_offered(chat.state, chat)] == ["plain-writing"]
+    for rt in (_runtime([], sandbox=False), _runtime([], owner="guest:abc")):  # 工作任务但没配沙箱、游客：有 work 技能，没有 run_command 技能
+        assert [s.name for s in skills_offered(rt.state, rt)] == ["poster-design", "plain-writing"]
     load = make_load_skill_tool().func
     text, art = load(runtime=chat, name="plain-writing")
     assert text == '<skill name="plain-writing">\n# Plain\n\nShort words.\n</skill>' and art == {"skill": "plain-writing", "title": "写作"}
@@ -148,8 +159,8 @@ def test_skills_that_need_commands_are_only_offered_where_commands_run(monkeypat
     with pytest.raises(ToolException, match="There is no skill named data-visualization. Available skills: plain-writing."):
         load(runtime=chat, name="data-visualization")
     monkeypatch.setattr(skills, "catalog", lambda: bundled)
-    with pytest.raises(ToolException, match="No skills are available in this conversation."):  # 工具没给，模型硬调的
-        load(runtime=chat, name="data-visualization")
+    with pytest.raises(ToolException, match="No skills are available in this conversation."):  # 普通对话没有技能，模型硬调的
+        load(runtime=chat, name="poster-design")
 
 
 # ---- 读过的不再给一遍；压缩换成一句话的可以再读 ----
@@ -260,13 +271,17 @@ def test_a_name_that_is_not_in_the_catalog(client):
     assert (step["text"], step["ok"], step["message"]) == ("no-such-skill", False, "没有这个技能")
 
 
-def test_chat_and_guests_get_neither_the_tool_nor_the_catalog(planner, client):
-    chat = new(client, "用技能：data-visualization")
+def test_chat_gets_no_skills_and_guests_in_work_only_get_work_skills(planner, client):
+    chat = new(client, "用技能：poster-design")
     assert _reply(chat["turns"][-1]) == "没有技能可用。" and not _steps(chat["turns"][-1])
     assert history.SKILL_TOOL not in planner._model.sent[-1] and "[Skills]" not in planner._model.systems[-1]
     guest = TestClient(api_main.app, headers=bearer(guest_token()))
-    assert _reply(new(guest, "用技能：data-visualization", work=True)["turns"][-1]) == "没有技能可用。"
-    assert history.SKILL_TOOL not in planner._model.sent[-1] and "[Skills]" not in planner._model.systems[-1]
+    assert _reply(new(guest, "用技能：poster-design")["turns"][-1]) == "没有技能可用。"
+    guest_work = new(guest, "用技能：data-visualization", work=True)["turns"][-1]
+    assert _reply(guest_work).startswith("技能没读成：There is no skill named data-visualization. Available skills: poster-design.")
+    guest_poster = new(guest, "用技能：poster-design", work=True)["turns"][-1]
+    assert _reply(guest_poster).startswith('技能读到了：<skill name="poster-design">\n# Poster Design Skill')
+    assert _steps(guest_poster)[0]["text"] == "海报设计"
     work = new(client, "用技能：data-visualization", work=True)
     assert _reply(work["turns"][-1]).startswith("技能读到了：") and history.SKILL_TOOL in planner._model.sent[-1]
-    assert "[Skills]" in planner._model.systems[-1]
+    assert "[Skills]" in planner._model.systems[-1] and "\n- poster-design: " in planner._model.systems[-1]

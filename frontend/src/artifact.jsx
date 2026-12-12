@@ -470,7 +470,7 @@ export function FilePanel({ tid, st, live, target, onTarget, onNav, onClose, foc
   const stick = useRef(true); // 正在写：贴着底的跟着往下走，往上翻着看的不动
   const framed = type === "html" && view === "preview" && !streaming; // 网页当页面看（写着的时候看源码）
   const sel = useSelected(bodyRef, !framed && text != null);
-  const page = useMemo(() => (framed && text != null ? previewDoc(text) : null), [framed, text]); // 预览用的那份：带上内存里的 localStorage（见 preview.js）
+  const page = useMemo(() => (framed && text != null ? previewDoc(text, tid) : null), [framed, text, tid]); // 预览用的那份：带上内存里的 localStorage 和对话图片地址（见 preview.js）
 
   // 换了文件、换了一版：回到顶上；正在写的从底下跟着
   const shownKey = target.call || `${r.series}:${target.id || ""}`;
